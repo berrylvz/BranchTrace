@@ -1,10 +1,17 @@
+import {
+  formatTimeZoneDisplayLabel,
+  getTimeZoneOffsetLabel,
+  resolveEffectiveTimeZone,
+} from '../timezones.ts'
 import type { DailyDayDto, DailyRangeDto, DailyWeekDto, MonthCalendarDto, ProjectDailyItem, ReminderDailyItem } from '../types'
-import { addDays, daysBetween, getWeekStart, parseIsoDate, todayIsoDate, toIsoDate } from '../ui-format.ts'
+import { addDays, daysBetween, getWeekStart, parseIsoDate, toIsoDate } from '../ui-format.ts'
 import {
   buildParentPath,
   mockFail,
+  mockToday,
   projectIsTrashed,
   reminderIsTrashed,
+  resolveMockSettings,
   sortedDates,
   treeOrder,
   validateIsoDate,
@@ -12,8 +19,7 @@ import {
 } from './store.ts'
 import type { MockCommandHandler, MockState } from './store.ts'
 
-function applyShortIds(completed: ProjectDailyItem[], progressed: ProjectDailyItem[]) {
-  const all = [...completed, ...progressed]
+export function applyShortIdsToList(all: ProjectDailyItem[]) {
   const groups = new Map<string, string[]>()
   for (const item of all) {
     const key = JSON.stringify([item.parentPath, item.title])
@@ -38,22 +44,26 @@ function applyShortIds(completed: ProjectDailyItem[], progressed: ProjectDailyIt
   }
 }
 
-function comparePlanned(a: ReminderDailyItem, b: ReminderDailyItem) {
+function applyShortIds(completed: ProjectDailyItem[], progressed: ProjectDailyItem[]) {
+  applyShortIdsToList([...completed, ...progressed])
+}
+
+export function comparePlanned(a: ReminderDailyItem, b: ReminderDailyItem) {
   return a.reminder.sortOrder - b.reminder.sortOrder || a.reminder.id.localeCompare(b.reminder.id)
 }
 
-function compareOverdue(a: ReminderDailyItem, b: ReminderDailyItem) {
+export function compareOverdue(a: ReminderDailyItem, b: ReminderDailyItem) {
   return a.reminder.scheduledDate.localeCompare(b.reminder.scheduledDate)
     || a.reminder.sortOrder - b.reminder.sortOrder
     || a.reminder.id.localeCompare(b.reminder.id)
 }
 
-function compareCrossDayCompleted(a: ReminderDailyItem, b: ReminderDailyItem) {
+export function compareCrossDayCompleted(a: ReminderDailyItem, b: ReminderDailyItem) {
   return (a.reminder.completedActionAt ?? '').localeCompare(b.reminder.completedActionAt ?? '')
     || a.reminder.id.localeCompare(b.reminder.id)
 }
 
-function bucketReminders(
+export function bucketReminders(
   state: MockState,
   today: string,
   dayIndexes: Map<string, number>,
@@ -93,19 +103,11 @@ function bucketReminders(
 
 const MAX_DAILY_RANGE_DAYS = 30
 
-function buildDailyDays(
+function populateProjectsForDays(
   state: MockState,
-  dates: string[],
-): { today: string; overdueReminders: ReminderDailyItem[]; days: DailyDayDto[] } {
-  const days: DailyDayDto[] = dates.map((date) => ({
-    date,
-    completedProjects: [],
-    progressedProjects: [],
-    plannedReminders: [],
-    overdueReminders: [],
-    crossDayCompletedReminders: [],
-  }))
-  const index = new Map(days.map((day, position) => [day.date, position]))
+  days: { completedProjects: ProjectDailyItem[]; progressedProjects: ProjectDailyItem[] }[],
+  index: Map<string, number>,
+) {
   const activeProjects = treeOrder(state.projects.filter((project) => !projectIsTrashed(project, state)))
   const byId = new Map(activeProjects.map((item) => [item.id, item]))
   for (const project of activeProjects) {
@@ -129,8 +131,29 @@ function buildDailyDays(
       }
     }
   }
+  for (const day of days) {
+    day.completedProjects.sort((a, b) => a.title.localeCompare(b.title) || a.projectId.localeCompare(b.projectId))
+    day.progressedProjects.sort((a, b) => a.title.localeCompare(b.title) || a.projectId.localeCompare(b.projectId))
+    applyShortIds(day.completedProjects, day.progressedProjects)
+  }
+}
 
-  const today = todayIsoDate()
+function buildDailyDays(
+  state: MockState,
+  dates: string[],
+): { today: string; overdueReminders: ReminderDailyItem[]; days: DailyDayDto[] } {
+  const days: DailyDayDto[] = dates.map((date) => ({
+    date,
+    completedProjects: [],
+    progressedProjects: [],
+    plannedReminders: [],
+    overdueReminders: [],
+    crossDayCompletedReminders: [],
+  }))
+  const index = new Map(days.map((day, position) => [day.date, position]))
+  populateProjectsForDays(state, days, index)
+
+  const today = mockToday(state)
   const todayIndex = index.get(today)
   const overdueReminders: ReminderDailyItem[] = []
   bucketReminders(
@@ -149,12 +172,9 @@ function buildDailyDays(
   }
 
   for (const day of days) {
-    day.completedProjects.sort((a, b) => a.title.localeCompare(b.title) || a.projectId.localeCompare(b.projectId))
-    day.progressedProjects.sort((a, b) => a.title.localeCompare(b.title) || a.projectId.localeCompare(b.projectId))
     day.plannedReminders.sort(comparePlanned)
     day.overdueReminders.sort(compareOverdue)
     day.crossDayCompletedReminders.sort(compareCrossDayCompleted)
-    applyShortIds(day.completedProjects, day.progressedProjects)
   }
 
   return { today, overdueReminders, days }
@@ -162,7 +182,7 @@ function buildDailyDays(
 
 function buildDailyWeek(state: MockState, weekStart: string): DailyWeekDto {
   const validatedStart = validateIsoDate(weekStart)
-  if (parseIsoDate(validatedStart).getDay() !== 1) {
+  if (parseIsoDate(validatedStart).getUTCDay() !== 1) {
     mockFail('INVALID_DATE', 'Week start date must be a Monday')
   }
   const dates = Array.from({ length: 7 }, (_, offset) => addDays(validatedStart, offset))
@@ -187,13 +207,16 @@ function buildDailyRange(state: MockState, startDate: string, endDate: string): 
 
 function buildMonthCalendar(state: MockState, month: string): MonthCalendarDto {
   const validatedMonth = validateMonth(month)
+  const { weekStartDay } = resolveMockSettings(state)
   const [year, monthNumber] = validatedMonth.split('-').map(Number)
   const firstDay = `${validatedMonth}-01`
-  const lastDate = new Date(year, monthNumber, 0, 12)
+  const lastDate = new Date(Date.UTC(year, monthNumber, 0))
   const lastDay = toIsoDate(lastDate)
-  const gridStart = getWeekStart(firstDay)
-  const lastWeekday = lastDate.getDay() || 7
-  const gridEnd = addDays(lastDay, 7 - lastWeekday)
+  const gridStart = getWeekStart(firstDay, weekStartDay)
+  const trailingDays = weekStartDay === 'sunday'
+    ? 6 - lastDate.getUTCDay()
+    : 7 - (lastDate.getUTCDay() || 7)
+  const gridEnd = addDays(lastDay, trailingDays)
 
   const days: MonthCalendarDto['days'] = []
   let cursor = gridStart
@@ -203,6 +226,8 @@ function buildMonthCalendar(state: MockState, month: string): MonthCalendarDto {
       inCurrentMonth: cursor.startsWith(validatedMonth),
       completedProjectCount: 0,
       progressedProjectCount: 0,
+      completedProjects: [],
+      progressedProjects: [],
       plannedReminders: [],
       crossDayCompletedReminders: [],
     })
@@ -210,22 +235,9 @@ function buildMonthCalendar(state: MockState, month: string): MonthCalendarDto {
   }
 
   const index = new Map(days.map((day, position) => [day.date, position]))
-  const activeProjects = state.projects.filter((project) => !projectIsTrashed(project, state))
-  for (const project of activeProjects) {
-    const completedOn = project.status === 'completed' ? project.completedDate : null
-    if (completedOn && index.has(completedOn)) {
-      days[index.get(completedOn)!].completedProjectCount += 1
-    }
-    for (const progressDate of sortedDates(state.progress[project.id])) {
-      const dayIndex = index.get(progressDate)
-      if (dayIndex === undefined) continue
-      if (completedOn !== progressDate) {
-        days[dayIndex].progressedProjectCount += 1
-      }
-    }
-  }
+  populateProjectsForDays(state, days, index)
 
-  const today = todayIsoDate()
+  const today = mockToday(state)
   const overdueReminders: ReminderDailyItem[] = []
   bucketReminders(
     state,
@@ -237,6 +249,8 @@ function buildMonthCalendar(state: MockState, month: string): MonthCalendarDto {
   )
 
   for (const day of days) {
+    day.completedProjectCount = day.completedProjects.length
+    day.progressedProjectCount = day.progressedProjects.length
     day.plannedReminders.sort(comparePlanned)
     day.crossDayCompletedReminders.sort(compareCrossDayCompleted)
   }
@@ -246,9 +260,19 @@ function buildMonthCalendar(state: MockState, month: string): MonthCalendarDto {
 }
 
 export const viewHandlers: Record<string, MockCommandHandler> = {
-  get_clock_context: () => {
-    const today = todayIsoDate()
-    return { today, weekStart: getWeekStart(today), timeZoneLabel: Intl.DateTimeFormat().resolvedOptions().timeZone }
+  get_clock_context: (_store, state) => {
+    const settings = resolveMockSettings(state)
+    const today = mockToday(state)
+    const timeZoneId = resolveEffectiveTimeZone(settings.timeZone)
+    const timeZoneOffset = getTimeZoneOffsetLabel(timeZoneId)
+    return {
+      today,
+      weekStart: getWeekStart(today, settings.weekStartDay),
+      timeZoneLabel: formatTimeZoneDisplayLabel(timeZoneId, timeZoneOffset),
+      timeZoneId,
+      timeZoneOffset,
+      configuredTimeZone: settings.timeZone,
+    }
   },
   get_daily_week: (_store, state, args) => buildDailyWeek(state, String(args.weekStart)),
   get_daily_range: (_store, state, args) => buildDailyRange(state, String(args.startDate), String(args.endDate)),

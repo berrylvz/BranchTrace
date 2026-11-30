@@ -69,6 +69,7 @@ export interface ProjectDto {
   recentProgressDates: ISODate[];  // 最多三天，升序
   progressCount: number;
   progressedToday: boolean;
+  plannedToday: boolean;
 }
 
 export interface ProjectDetailDto extends ProjectDto {
@@ -184,7 +185,17 @@ export interface ApiError {
 | `update_reminder_completed_date` | `reminderId, date, expectedVersion` | `ReminderDto` | 仅 completed；date≤Rust 今日；保留 completedActionAt |
 | `reorder_reminders` | `scheduledDate, orderedIds[]` | `ReminderDto[]` | 完整列表，且成员计划日相同；跨日完成投影不可拖拽 |
 
-### 4.4 Daily / 回收站 / 设置
+### 4.4 Daily Plan（每日计划，v1.2 / Schema v2）
+
+| 命令 | 主要入参 | 返回 | 核心约束 |
+|---|---|---|---|
+| `get_daily_plan` | `date?: ISODate` | `DailyPlanDto` | date 缺省=Rust 今日；返回 `editable (date >= today)`、计划项（含 `projectVersion` 与 `progressedOnDate`）、计划外推进、当日提醒、今日逾期提醒及昨日待顺延数 |
+| `add_projects_to_plan` | `date?: ISODate, projectIds: string[]` | `DailyPlanDto` | `date >= today`；所有项目必须存在、未软删除且为 `active`；单事务批量追加至末尾，重复项幂等跳过 |
+| `remove_project_from_plan` | `date?: ISODate, projectId: string` | `DailyPlanDto` | `date >= today`；幂等删除目标日期条目 |
+| `reorder_daily_plan` | `date?: ISODate, projectIds: string[]` | `DailyPlanDto` | `date >= today`；必须与当日全部未软删除计划项目 ID 集合完全一致 |
+| `carry_over_daily_plan` | `fromDate: ISODate, toDate?: ISODate` | `CarryOverResultDto` | `toDate >= today` 且 `fromDate < toDate`；仅复制来源日未推进、仍为 `active`、未软删除且目标日不存在的计划项，返回 `{ carriedCount, plan }` |
+
+### 4.5 Daily / 回收站 / 设置
 
 | 命令 | 主要入参 | 返回 | 核心约束 |
 |---|---|---|---|

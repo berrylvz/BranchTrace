@@ -3,23 +3,24 @@ import type { CSSProperties, KeyboardEvent, MouseEvent } from 'react'
 import { api } from '../api'
 import { STATUS_TEXT } from '../constants'
 import {
-  computeCellReminderVisibility,
+  computeCellItemVisibility,
   computeMonthCellMetrics,
-  getCellRemindersForDisplayMode,
+  getMonthCellItems,
   getMonthWeekCount,
 } from '../monthly-layout'
 import type { MonthCellMetrics } from '../monthly-layout'
 import type { CalendarDisplayMode } from '../preferences'
 import { REMINDER_KEYS } from '../query-keys'
-import type { ISODate, MonthCalendarDto, MonthDayDto, ReminderDailyItem } from '../types'
+import { useAppSettingsContext } from '../SettingsContext'
+import type { DateFormat, ISODate, MonthCalendarDto, MonthDayDto, ProjectDailyItem, ReminderDailyItem } from '../types'
 import {
   describeReminderCompletionTiming,
   formatFullDate,
   formatMonthDay,
   formatMonthLabel,
   formatShortDate,
+  getWeekdays,
   isWeekendDate,
-  WEEKDAYS,
 } from '../ui-format'
 import {
   CheckIcon,
@@ -36,6 +37,7 @@ export function CalendarMonthGrid({
   displayMode,
   pendingKey,
   onSelectDay,
+  onOpenProjectDetail,
   onAction,
 }: {
   calendar: MonthCalendarDto | undefined
@@ -43,8 +45,11 @@ export function CalendarMonthGrid({
   displayMode: CalendarDisplayMode
   pendingKey: string | null
   onSelectDay: (date: ISODate, options?: { shiftKey?: boolean }) => void
+  onOpenProjectDetail: (projectId: string) => void
   onAction: ActionRunner
 }) {
+  const { settings } = useAppSettingsContext()
+  const weekdays = getWeekdays(settings.weekStartDay)
   const [gridSize, setGridSize] = useState<{ width: number; height: number }>({ width: 0, height: 0 })
   const monthGridRef = useRef<HTMLDivElement>(null)
   const hasCalendar = Boolean(calendar)
@@ -80,7 +85,6 @@ export function CalendarMonthGrid({
     '--cell-pad-x': `${cellMetrics.padX}px`,
     '--cell-gap': `${cellMetrics.cellGap}px`,
     '--cell-header-h': `${cellMetrics.headerHeight}px`,
-    '--cell-stats-h': `${cellMetrics.statsHeight}px`,
     '--cell-item-h': `${cellMetrics.itemHeight}px`,
     '--cell-item-gap': `${cellMetrics.itemGap}px`,
     '--cell-more-h': `${cellMetrics.moreHeight}px`,
@@ -89,7 +93,7 @@ export function CalendarMonthGrid({
   return <div className="month-calendar-card card">
     {!calendar ? <div className="loading-state">Loading monthly calendar…</div> : <div className="month-calendar-body">
       <div className="month-weekdays" aria-hidden="true">
-        {WEEKDAYS.map((day, index) => <span key={day} className={index >= 5 ? 'weekend' : ''}>{day}</span>)}
+        {weekdays.map((day) => <span key={day} className={day === 'Sat' || day === 'Sun' ? 'weekend' : ''}>{day}</span>)}
       </div>
       <div
         ref={monthGridRef}
@@ -105,15 +109,18 @@ export function CalendarMonthGrid({
           isSelected={activeDayDate === day.date}
           isLastRow={index >= (weekCount - 1) * 7}
           displayMode={displayMode}
+          dateFormat={settings.dateFormat}
           cellHeight={cellHeight}
           metrics={cellMetrics}
           pendingKey={pendingKey}
           onSelectDay={onSelectDay}
+          onOpenProjectDetail={onOpenProjectDetail}
           onAction={onAction}
         />)}
       </div>
       <footer className="calendar-legend" aria-label="Calendar legend">
         <div className="calendar-legend-items">
+          <span className="calendar-legend-item reminder"><ReminderIcon size={11} strokeWidth={2} />Reminders</span>
           <span className="calendar-legend-item completed"><CheckIcon size={11} strokeWidth={2.4} />Completed Projects</span>
           <span className="calendar-legend-item progress"><TrendingUpIcon size={11} strokeWidth={2.1} />Project Progress</span>
           <span className="calendar-legend-item overdue"><ClockAlertIcon size={11} strokeWidth={2} />Overdue Reminders</span>
@@ -136,10 +143,12 @@ function MonthDayCell({
   isSelected,
   isLastRow,
   displayMode,
+  dateFormat,
   cellHeight,
   metrics,
   pendingKey,
   onSelectDay,
+  onOpenProjectDetail,
   onAction,
 }: {
   day: MonthDayDto
@@ -147,33 +156,57 @@ function MonthDayCell({
   isSelected: boolean
   isLastRow: boolean
   displayMode: CalendarDisplayMode
+  dateFormat: DateFormat
   cellHeight: number
   metrics: MonthCellMetrics
   pendingKey: string | null
   onSelectDay: (date: ISODate, options?: { shiftKey?: boolean }) => void
+  onOpenProjectDetail: (projectId: string) => void
   onAction: ActionRunner
 }) {
   const isToday = day.date === today
   const isPast = day.date < today
   const isWeekend = isWeekendDate(day.date)
   const dayNumber = Number(day.date.slice(-2))
-  const dayLabel = dayNumber === 1 && !day.inCurrentMonth ? formatMonthDay(day.date) : String(dayNumber)
-  const fullLabel = formatFullDate(day.date)
+  const dayLabel = dayNumber === 1 && !day.inCurrentMonth ? formatMonthDay(day.date, dateFormat) : String(dayNumber)
+  const fullLabel = formatFullDate(day.date, dateFormat)
   const hasProjectStats = day.completedProjectCount > 0 || day.progressedProjectCount > 0
-  const useInlineStats = metrics.inlineStats
-  const hasSeparateStatsRow = hasProjectStats && !useInlineStats
 
-  const allReminders = useMemo(
-    () => getCellRemindersForDisplayMode(day, displayMode),
+  const allItems = useMemo(
+    () => getMonthCellItems(day, displayMode),
     [day, displayMode],
   )
 
   const visibility = useMemo(
-    () => computeCellReminderVisibility(allReminders.length, cellHeight, hasSeparateStatsRow, metrics),
-    [allReminders.length, cellHeight, hasSeparateStatsRow, metrics],
+    () => computeCellItemVisibility(allItems.length, cellHeight, metrics),
+    [allItems.length, cellHeight, metrics],
   )
 
-  const visibleReminders = allReminders.slice(0, visibility.visibleCount)
+  const visibleItems = allItems.slice(0, visibility.visibleCount)
+  const reminderCount = useMemo(
+    () => allItems.reduce((count, entry) => (entry.kind === 'reminder' ? count + 1 : count), 0),
+    [allItems],
+  )
+  const moreTooltip = useMemo(() => {
+    if (!visibility.showMoreRow || visibility.hiddenCount <= 0) return undefined
+    let hiddenReminders = 0
+    let hiddenCompleted = 0
+    let hiddenProgressed = 0
+    for (let index = visibility.visibleCount; index < allItems.length; index += 1) {
+      const entry = allItems[index]
+      if (entry.kind === 'reminder') hiddenReminders += 1
+      else if (entry.kind === 'completed') hiddenCompleted += 1
+      else hiddenProgressed += 1
+    }
+    const parts = [
+      hiddenReminders > 0 ? `${hiddenReminders} ${hiddenReminders === 1 ? 'reminder' : 'reminders'}` : null,
+      hiddenCompleted > 0 ? `${hiddenCompleted} completed` : null,
+      hiddenProgressed > 0 ? `${hiddenProgressed} progress` : null,
+    ].filter(Boolean)
+    return parts.length > 0
+      ? `+${visibility.hiddenCount} more (${parts.join(', ')})`
+      : `+${visibility.hiddenCount} more`
+  }, [allItems, visibility.hiddenCount, visibility.showMoreRow, visibility.visibleCount])
 
   const handleCellClick = (event: MouseEvent<HTMLDivElement>) => {
     const target = event.target as HTMLElement
@@ -188,25 +221,6 @@ function MonthDayCell({
       onSelectDay(day.date, { shiftKey: event.shiftKey })
     }
   }
-
-  const showReminderBadgeInStats = visibility.showHeaderReminderCount && hasSeparateStatsRow
-  const showReminderBadgeInHeader = visibility.showHeaderReminderCount && !hasSeparateStatsRow
-  const compactReminderBadge = <span
-    className="month-stat reminders"
-    title={`${allReminders.length} ${allReminders.length === 1 ? 'reminder' : 'reminders'}`}
-  ><ReminderIcon size={9} strokeWidth={2.2} />{allReminders.length}</span>
-
-  const projectStats = hasProjectStats ? <div className={`month-project-stats ${useInlineStats ? 'inline' : ''}`}>
-    {day.completedProjectCount > 0 && <span
-      className="month-stat completed"
-      title={`${day.completedProjectCount} ${day.completedProjectCount === 1 ? 'project' : 'projects'} completed`}
-    ><CheckIcon size={9} strokeWidth={2.5} />{day.completedProjectCount}</span>}
-    {day.progressedProjectCount > 0 && <span
-      className="month-stat progressed"
-      title={`${day.progressedProjectCount} progress ${day.progressedProjectCount === 1 ? 'record' : 'records'}`}
-    ><TrendingUpIcon size={9} strokeWidth={2.2} />{day.progressedProjectCount}</span>}
-    {showReminderBadgeInStats && compactReminderBadge}
-  </div> : null
 
   return <div
     role="gridcell"
@@ -229,36 +243,56 @@ function MonthDayCell({
         >
           <time className="month-day-number" dateTime={day.date}>{dayLabel}</time>
         </button>
-        {showReminderBadgeInHeader && compactReminderBadge}
+        {visibility.showHeaderOverflow && reminderCount > 0 && <span
+          className="month-stat reminders"
+          title={`${reminderCount} ${reminderCount === 1 ? 'reminder' : 'reminders'}`}
+        ><ReminderIcon size={9} strokeWidth={2.2} />{reminderCount}</span>}
       </div>
-      {useInlineStats && projectStats}
+      {hasProjectStats && <div className="month-project-stats">
+        {day.completedProjectCount > 0 && <span
+          className="month-stat completed"
+          title={`${day.completedProjectCount} ${day.completedProjectCount === 1 ? 'project' : 'projects'} completed`}
+        ><CheckIcon size={9} strokeWidth={2.5} />{day.completedProjectCount}</span>}
+        {day.progressedProjectCount > 0 && <span
+          className="month-stat progressed"
+          title={`${day.progressedProjectCount} progress ${day.progressedProjectCount === 1 ? 'record' : 'records'}`}
+        ><TrendingUpIcon size={9} strokeWidth={2.2} />{day.progressedProjectCount}</span>}
+      </div>}
     </div>
 
-    {hasSeparateStatsRow && projectStats}
-
-    {(visibleReminders.length > 0 || visibility.showMoreRow) && <div className="month-cell-reminders">
-      {visibleReminders.map(({ key, item }) => <MonthCellReminderPreview
-        key={key}
-        item={item}
-        today={today}
-        showDateHint={metrics.showDateHint}
-        pendingKey={pendingKey}
-        onAction={onAction}
-      />)}
+    {(visibleItems.length > 0 || visibility.showMoreRow) && <div className="month-cell-items">
+      {visibleItems.map((entry) => {
+        if (entry.kind === 'reminder') {
+          return <MonthCellReminderPreview
+            key={entry.key}
+            item={entry.item}
+            today={today}
+            dateFormat={dateFormat}
+            showDateHint={metrics.showDateHint}
+            pendingKey={pendingKey}
+            onAction={onAction}
+          />
+        }
+        return <MonthCellProjectPreview
+          key={entry.key}
+          item={entry.item}
+          date={day.date}
+          completed={entry.kind === 'completed'}
+          onSelectDay={onSelectDay}
+          onOpenProjectDetail={onOpenProjectDetail}
+        />
+      })}
       {visibility.showMoreRow && <button
         type="button"
         className="month-more-btn"
         onClick={(event) => {
           event.stopPropagation()
-          onSelectDay(day.date)
+          onSelectDay(day.date, { shiftKey: event.shiftKey })
         }}
-        aria-label={visibility.visibleCount === 0
-          ? `Show ${allReminders.length} ${allReminders.length === 1 ? 'reminder' : 'reminders'} for ${fullLabel}`
-          : `Show ${visibility.hiddenCount} more ${visibility.hiddenCount === 1 ? 'reminder' : 'reminders'} for ${fullLabel}`}
+        title={moreTooltip}
+        aria-label={`Show ${visibility.hiddenCount} more ${visibility.hiddenCount === 1 ? 'item' : 'items'} for ${fullLabel}`}
       >
-        {visibility.visibleCount === 0
-          ? `${allReminders.length} ${allReminders.length === 1 ? 'reminder' : 'reminders'}`
-          : `+ ${visibility.hiddenCount} more`}
+        +{visibility.hiddenCount}
       </button>}
     </div>}
   </div>
@@ -267,12 +301,14 @@ function MonthDayCell({
 function MonthCellReminderPreview({
   item,
   today,
+  dateFormat,
   showDateHint,
   pendingKey,
   onAction,
 }: {
   item: ReminderDailyItem
   today: ISODate
+  dateFormat: DateFormat
   showDateHint: boolean
   pendingKey: string | null
   onAction: ActionRunner
@@ -284,9 +320,9 @@ function MonthCellReminderPreview({
 
   const timing = describeReminderCompletionTiming(reminder)
   const dateHint = item.displayType === 'completed'
-    ? (timing && timing.deltaDays !== 0 ? timing.shortLabel : `From ${formatShortDate(reminder.scheduledDate)}`)
+    ? (timing && timing.deltaDays !== 0 ? timing.shortLabel : `From ${formatShortDate(reminder.scheduledDate, dateFormat)}`)
     : item.displayType === 'planned' && reminder.status === 'completed' && !item.isPlannedAndCompletedSameDay && reminder.completedDate
-      ? `Done ${formatShortDate(reminder.completedDate)}`
+      ? `Done ${formatShortDate(reminder.completedDate, dateFormat)}`
       : null
 
   const tooltip = timing
@@ -324,4 +360,48 @@ function MonthCellReminderPreview({
     <span className="month-reminder-title">{reminder.title}</span>
     {showDateHint && dateHint && <span className={`month-reminder-hint ${timing?.tone === 'early' ? 'tone-early' : ''}`}>{dateHint}</span>}
   </div>
+}
+
+function MonthCellProjectPreview({
+  item,
+  date,
+  completed,
+  onSelectDay,
+  onOpenProjectDetail,
+}: {
+  item: ProjectDailyItem
+  date: ISODate
+  completed: boolean
+  onSelectDay: (date: ISODate, options?: { shiftKey?: boolean }) => void
+  onOpenProjectDetail: (projectId: string) => void
+}) {
+  const fullPath = [...item.parentPath, item.title].join(' / ')
+  const statusLabel = completed ? 'Completed' : 'Progress'
+  const tooltip = completed && item.progressedSameDay
+    ? `${statusLabel} · ${fullPath} · Progressed same day`
+    : `${statusLabel} · ${fullPath}`
+
+  const handleClick = (event: MouseEvent<HTMLButtonElement>) => {
+    event.stopPropagation()
+    if (event.shiftKey) {
+      onSelectDay(date, { shiftKey: true })
+      return
+    }
+    onOpenProjectDetail(item.projectId)
+  }
+
+  return <button
+    type="button"
+    data-month-stop
+    className={`month-project-row preview ${completed ? 'completed' : 'progressed'}`}
+    title={tooltip}
+    aria-label={`${statusLabel}: ${item.title}${item.shortId ? ` (${item.shortId})` : ''}`}
+    onClick={handleClick}
+  >
+    <span className="month-project-icon" aria-hidden="true">
+      {completed ? <CheckIcon size={11} strokeWidth={2.5} /> : <TrendingUpIcon size={11} strokeWidth={2.2} />}
+    </span>
+    <span className="month-project-title">{item.title}</span>
+    {item.shortId && <span className="month-project-shortid">{item.shortId}</span>}
+  </button>
 }

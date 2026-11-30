@@ -5,8 +5,9 @@ import { ArrowLeftIcon, ArrowRightIcon } from '../components/icons'
 import { LoadError, Modal } from '../components/ui'
 import type { ActionRunner } from '../components/ui'
 import { PROJECT_KEYS } from '../query-keys'
+import { useAppSettingsContext } from '../SettingsContext'
 import type { ProjectDto } from '../types'
-import { formatMonthLabel, getMonthCalendarLayout, shiftMonth, WEEKDAYS } from '../ui-format'
+import { formatMonthLabel, getMonthCalendarLayout, getWeekdays, shiftMonth } from '../ui-format'
 
 export function ProgressCalendarModal({
   project,
@@ -21,11 +22,13 @@ export function ProgressCalendarModal({
   onAction: ActionRunner
   onClose: () => void
 }) {
+  const { settings } = useAppSettingsContext()
+  const weekdays = getWeekdays(settings.weekStartDay)
   const currentMonth = today.slice(0, 7)
   const [month, setMonth] = useState(currentMonth)
   const [error, setError] = useState<string | null>(null)
   const progress = useQuery({ queryKey: ['projectProgressMonth', project.id, month], queryFn: () => api.getProjectProgressMonth(project.id, month) })
-  const { leading, dates } = getMonthCalendarLayout(month)
+  const { leading, dates } = getMonthCalendarLayout(month, settings.weekStartDay)
   const recorded = new Set(progress.data ?? [])
   const changeMonth = (amount: number) => { setMonth(shiftMonth(month, amount)); setError(null) }
 
@@ -54,7 +57,7 @@ export function ProgressCalendarModal({
       </div>
     </div>
     {progress.isError && <LoadError error={progress.error} retry={() => void progress.refetch()} />}
-    <div className="calendar-weekdays" aria-hidden="true">{WEEKDAYS.map((day) => <span key={day}>{day}</span>)}</div>
+    <div className="calendar-weekdays" aria-hidden="true">{weekdays.map((day) => <span key={day}>{day}</span>)}</div>
     <div className={`calendar-grid ${progress.isFetching ? 'is-loading' : ''}`} aria-busy={progress.isFetching}>
       {Array.from({ length: leading }, (_, index) => <span key={`leading-${index}`} />)}
       {dates.map((date) => {

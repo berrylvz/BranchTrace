@@ -12,6 +12,7 @@ pub struct DemoSeedSummary {
     pub visible_project_count: usize,
     pub trashed_project_count: usize,
     pub progress_record_count: usize,
+    pub plan_entry_count: usize,
     pub visible_reminder_count: usize,
     pub trashed_reminder_count: usize,
     pub project_trash_entry_count: usize,
@@ -53,6 +54,12 @@ struct ReminderSeed {
     sort_order: i64,
     trash_entry_id: Option<&'static str>,
     deleted_offset: Option<(i64, u8, u8)>,
+}
+
+struct PlanEntrySeed {
+    project_id: &'static str,
+    date_offset: i64,
+    sort_order: i64,
 }
 
 const TRASH_Q3_READING: &str = "b7e10001-4a3c-4f90-8100-000000000001";
@@ -843,6 +850,78 @@ const REMINDER_SEEDS: &[ReminderSeed] = &[
     },
 ];
 
+const PLAN_SEEDS: &[PlanEntrySeed] = &[
+    // Two days ago: 2 achieved, 1 missed
+    PlanEntrySeed {
+        project_id: P_RELEASE,
+        date_offset: -2,
+        sort_order: 1024,
+    },
+    PlanEntrySeed {
+        project_id: P_SQLITE_WAL,
+        date_offset: -2,
+        sort_order: 2048,
+    },
+    PlanEntrySeed {
+        project_id: P_TOKIO_CHANNELS,
+        date_offset: -2,
+        sort_order: 3072,
+    },
+    // Yesterday: 2 achieved, 2 missed (carry-over candidates for today)
+    PlanEntrySeed {
+        project_id: P_PORTABILITY,
+        date_offset: -1,
+        sort_order: 1024,
+    },
+    PlanEntrySeed {
+        project_id: P_A11Y_AUDIT,
+        date_offset: -1,
+        sort_order: 2048,
+    },
+    PlanEntrySeed {
+        project_id: P_ASYNC_RUNTIME,
+        date_offset: -1,
+        sort_order: 3072,
+    },
+    PlanEntrySeed {
+        project_id: P_LONG_RUN,
+        date_offset: -1,
+        sort_order: 4096,
+    },
+    // Today: 2 achieved, 2 pending
+    PlanEntrySeed {
+        project_id: P_SQLITE_WAL,
+        date_offset: 0,
+        sort_order: 1024,
+    },
+    PlanEntrySeed {
+        project_id: P_STARTUP_FALLBACK,
+        date_offset: 0,
+        sort_order: 2048,
+    },
+    PlanEntrySeed {
+        project_id: P_CLI_SWITCH,
+        date_offset: 0,
+        sort_order: 3072,
+    },
+    PlanEntrySeed {
+        project_id: P_A11Y_AUDIT,
+        date_offset: 0,
+        sort_order: 4096,
+    },
+    // Tomorrow: planned ahead
+    PlanEntrySeed {
+        project_id: P_CLI_SWITCH,
+        date_offset: 1,
+        sort_order: 1024,
+    },
+    PlanEntrySeed {
+        project_id: P_TOKIO_CHANNELS,
+        date_offset: 1,
+        sort_order: 2048,
+    },
+];
+
 fn shift_date(anchor: NaiveDate, days: i64) -> Result<NaiveDate, ApiError> {
     anchor
         .checked_add_signed(Duration::days(days))
@@ -1048,11 +1127,24 @@ pub fn populate_demo_data(
             }
         }
 
+        let mut plan_entry_count = 0;
+        for entry in PLAN_SEEDS {
+            let plan_date = shifted_iso(anchor_today, entry.date_offset)?;
+            let created_at = shifted_timestamp(anchor_today, entry.date_offset.min(0), 8, 30)?;
+            tx.execute(
+                "INSERT INTO daily_plan_entries(project_id,plan_date,sort_order,created_at) VALUES(?1,?2,?3,?4)",
+                params![entry.project_id, plan_date, entry.sort_order, created_at],
+            )
+            .map_err(db_error)?;
+            plan_entry_count += 1;
+        }
+
         Ok(DemoSeedSummary {
             anchor_today: date_string(anchor_today),
             visible_project_count,
             trashed_project_count,
             progress_record_count,
+            plan_entry_count,
             visible_reminder_count,
             trashed_reminder_count,
             project_trash_entry_count,

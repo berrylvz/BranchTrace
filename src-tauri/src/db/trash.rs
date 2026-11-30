@@ -1,8 +1,12 @@
+use super::projects::unarchive_archived_ancestors_tx;
 use super::repo::{require_project, require_reminder};
+use super::settings::validate_trash_auto_clean_days;
 use super::support::{db_error, now_utc, query_all, with_write_tx};
 use crate::models::{
     ApiError, DeleteResult, ErrorCode, PreviewResult, RestoreResult, TrashEntryDto, TrashKind,
+    TrashPurgePreviewDto, TrashPurgeResultDto,
 };
+use chrono::{DateTime, Duration, Utc};
 use rusqlite::{params, Connection, OptionalExtension, Row, Transaction};
 use std::collections::HashSet;
 use uuid::Uuid;
@@ -220,11 +224,26 @@ pub(crate) fn restore_trash_entry(
                         ));
                     }
                 }
-                tx.execute(
-                    "UPDATE projects SET deleted_at=NULL,trash_entry_id=NULL,version=version+1,updated_at=?2 WHERE trash_entry_id=?1",
-                    params![entry_id, now_utc()],
-                )
-                .map_err(db_error)? as i64
+                let now = now_utc();
+                let count = tx
+                    .execute(
+                        "UPDATE projects SET deleted_at=NULL,trash_entry_id=NULL,version=version+1,updated_at=?2 WHERE trash_entry_id=?1",
+                        params![entry_id, now],
+                    )
+                    .map_err(db_error)? as i64;
+                let root_archived: Option<String> = tx
+                    .query_row(
+                        "SELECT archived_at FROM projects WHERE id=?1 AND deleted_at IS NULL",
+                        params![entry.root_entity_id],
+                        |row| row.get(0),
+                    )
+                    .optional()
+                    .map_err(db_error)?
+                    .flatten();
+                if root_archived.is_none() {
+                    unarchive_archived_ancestors_tx(tx, &entry.root_entity_id, &now)?;
+                }
+                count
             }
             TrashKind::Reminder => tx
                 .execute(
@@ -355,4 +374,128 @@ pub(crate) fn empty_trash(
             deleted_reminder_count,
         })
     })
+}
+
+fn collect_expired_entries(
+    connection: &Connection,
+    retention_days: i64,
+    now: DateTime<Utc>,
+) -> Result<Vec<(String, TrashKind, String)>, ApiError> {
+    let retention_days = validate_trash_auto_clean_days(retention_days)?;
+    if retention_days <= 0 {
+        return Ok(Vec::new());
+    }
+    let cutoff = now - Duration::days(retention_days);
+    let rows = query_all(
+        connection,
+        "SELECT id,kind,root_entity_id,deleted_at FROM trash_entries ORDER BY deleted_at,id",
+        [],
+        |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, TrashKind>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, String>(3)?,
+            ))
+        },
+    )?;
+
+    let mut expired = Vec::new();
+    for (id, kind, root_id, deleted_at) in rows {
+        if let Ok(parsed) = DateTime::parse_from_rfc3339(&deleted_at) {
+            if parsed.with_timezone(&Utc) <= cutoff {
+                expired.push((id, kind, root_id));
+            }
+        }
+    }
+    Ok(expired)
+}
+
+pub(super) fn preview_expired_trash_at(
+    connection: &Connection,
+    retention_days: i64,
+    now: DateTime<Utc>,
+) -> Result<TrashPurgePreviewDto, ApiError> {
+    let retention_days = validate_trash_auto_clean_days(retention_days)?;
+    let expired = collect_expired_entries(connection, retention_days, now)?;
+    let mut expired_project_entries = 0;
+    let mut expired_reminder_entries = 0;
+    for (_, kind, _) in &expired {
+        match kind {
+            TrashKind::Project => expired_project_entries += 1,
+            TrashKind::Reminder => expired_reminder_entries += 1,
+        }
+    }
+    Ok(TrashPurgePreviewDto {
+        retention_days,
+        expired_project_entries,
+        expired_reminder_entries,
+        total_expired_entries: expired.len() as i64,
+    })
+}
+
+pub(crate) fn preview_expired_trash(
+    connection: &Connection,
+    retention_days: i64,
+) -> Result<TrashPurgePreviewDto, ApiError> {
+    preview_expired_trash_at(connection, retention_days, Utc::now())
+}
+
+pub(super) fn purge_expired_trash_at(
+    connection: &mut Connection,
+    retention_days: i64,
+    now: DateTime<Utc>,
+) -> Result<TrashPurgeResultDto, ApiError> {
+    let retention_days = validate_trash_auto_clean_days(retention_days)?;
+    if retention_days <= 0 {
+        return Ok(TrashPurgeResultDto {
+            deleted_project_count: 0,
+            deleted_reminder_count: 0,
+            purged_entry_count: 0,
+        });
+    }
+    with_write_tx(connection, |tx| {
+        let expired = collect_expired_entries(tx, retention_days, now)?;
+        let mut deleted_project_count = 0;
+        let mut deleted_reminder_count = 0;
+        let mut purged_entry_count = 0;
+
+        for (entry_id, kind, root_id) in expired {
+            // An ancestor hard-delete may have already removed a nested descendant trash entry.
+            let still_exists: bool = tx
+                .query_row(
+                    "SELECT 1 FROM trash_entries WHERE id=?1",
+                    params![entry_id],
+                    |_| Ok(()),
+                )
+                .optional()
+                .map_err(db_error)?
+                .is_some();
+            if !still_exists {
+                continue;
+            }
+            purged_entry_count += 1;
+            match kind {
+                TrashKind::Project => {
+                    deleted_project_count += hard_delete_project_tx(tx, &root_id)?;
+                }
+                TrashKind::Reminder => {
+                    deleted_reminder_count += hard_delete_reminder_tx(tx, &root_id)?;
+                }
+            }
+        }
+
+        Ok(TrashPurgeResultDto {
+            deleted_project_count,
+            deleted_reminder_count,
+            purged_entry_count,
+        })
+    })
+}
+
+pub(crate) fn purge_expired_trash(
+    connection: &mut Connection,
+    retention_days: i64,
+) -> Result<TrashPurgeResultDto, ApiError> {
+    purge_expired_trash_at(connection, retention_days, Utc::now())
 }

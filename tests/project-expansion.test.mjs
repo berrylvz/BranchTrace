@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { todayIsoDate } from '../src/ui-format.ts'
 
+const today = todayIsoDate()
 const project = (id, parentId = null, status = 'active') => ({
-  id, parentId, title: id, status, completedDate: status === 'completed' ? '2026-01-01' : null,
-  canceledDate: status === 'canceled' ? '2026-01-01' : null, sortOrder: 1024, version: 7,
+  id, parentId, title: id, status, completedDate: status === 'completed' ? today : null,
+  canceledDate: status === 'canceled' ? today : null, archivedAt: null, sortOrder: 1024, version: 7,
   isExpanded: true, recentProgressDates: [], progressCount: 0, progressedToday: false,
 })
 

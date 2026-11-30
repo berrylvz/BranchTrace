@@ -6,8 +6,9 @@ import {
   nextId,
   projectIsTrashed,
   projectSubtree,
+  unarchiveArchivedAncestorsInProjects,
 } from './store.ts'
-import type { MockCommandHandler, MockState } from './store.ts'
+import type { MockCommandHandler, MockState, MockStore } from './store.ts'
 
 function validateTrashKind(raw: unknown): 'project' | 'reminder' {
   const kind = String(raw)
@@ -32,6 +33,15 @@ function removeProjectIdsFromState(
 ): MockState {
   const nextProgress = { ...state.progress }
   for (const projectId of deletedIds) delete nextProgress[projectId]
+  let nextDailyPlans = state.dailyPlans
+  if (state.dailyPlans) {
+    const cleaned: NonNullable<MockState['dailyPlans']> = {}
+    for (const [date, entries] of Object.entries(state.dailyPlans)) {
+      const kept = entries.filter((entry) => !deletedIds.has(entry.projectId))
+      if (kept.length > 0) cleaned[date] = kept
+    }
+    nextDailyPlans = cleaned
+  }
   const nextBatches = state.trashBatches ? { ...state.trashBatches } : undefined
   if (nextBatches) {
     for (const trashId of removedTrashIds) delete nextBatches[trashId]
@@ -40,8 +50,60 @@ function removeProjectIdsFromState(
     ...state,
     projects: state.projects.filter((project) => !deletedIds.has(project.id)),
     progress: nextProgress,
+    ...(nextDailyPlans !== undefined ? { dailyPlans: nextDailyPlans } : {}),
     trash: state.trash.filter((item) => !removedTrashIds.has(item.id)),
   }, nextBatches)
+}
+
+export function runMockPurgeExpiredTrash(store: MockStore, state: MockState, retentionDaysRaw: unknown) {
+  const retentionDays = Number(retentionDaysRaw)
+  if (![0, 30, 90].includes(retentionDays)) {
+    mockFail('INVALID_INPUT', 'Trash auto-clean retention must be 0 (never), 30, or 90 days')
+  }
+  if (retentionDays <= 0) {
+    return { deletedProjectCount: 0, deletedReminderCount: 0, purgedEntryCount: 0 }
+  }
+  const cutoffMs = Date.now() - retentionDays * 86_400_000
+  const expiredEntries = state.trash.filter((entry) => {
+    const ts = Date.parse(entry.deletedAt)
+    return !Number.isNaN(ts) && ts <= cutoffMs
+  })
+  if (expiredEntries.length === 0) {
+    return { deletedProjectCount: 0, deletedReminderCount: 0, purgedEntryCount: 0 }
+  }
+  const deletedProjectIds = new Set<string>()
+  const deletedReminderIds = new Set<string>()
+  const removedTrashIds = new Set<string>()
+
+  for (const entry of expiredEntries) {
+    if (entry.kind === 'project') {
+      for (const project of projectSubtree(entry.rootEntityId, state)) {
+        deletedProjectIds.add(project.id)
+      }
+    } else {
+      deletedReminderIds.add(entry.rootEntityId)
+    }
+    removedTrashIds.add(entry.id)
+  }
+  // Also remove nested project trash entries whose root is inside a deleted subtree.
+  for (const entry of state.trash) {
+    if (entry.kind === 'project' && deletedProjectIds.has(entry.rootEntityId)) {
+      removedTrashIds.add(entry.id)
+    }
+  }
+
+  const deletedReminderCount = state.reminders.filter((r) => deletedReminderIds.has(r.id)).length
+  let nextState = removeProjectIdsFromState(state, deletedProjectIds, removedTrashIds)
+  nextState = {
+    ...nextState,
+    reminders: nextState.reminders.filter((r) => !deletedReminderIds.has(r.id)),
+  }
+  store.saveState(nextState)
+  return {
+    deletedProjectCount: deletedProjectIds.size,
+    deletedReminderCount,
+    purgedEntryCount: expiredEntries.length,
+  }
 }
 
 export const trashHandlers: Record<string, MockCommandHandler> = {
@@ -123,10 +185,19 @@ export const trashHandlers: Record<string, MockCommandHandler> = {
       )
       const nextBatches = state.trashBatches ? { ...state.trashBatches } : undefined
       if (nextBatches) delete nextBatches[entry.id]
+      let nextProjects = state.projects.map((item) => restoredIds.has(item.id) ? { ...item, version: item.version + 1 } : item)
+      const nextTrash = state.trash.filter((item) => item.id !== entry.id)
+      const intermediate = withCleanBatches({ ...state, projects: nextProjects, trash: nextTrash }, nextBatches)
+      if (root && !root.archivedAt) {
+        const trashedAfter = new Set(
+          intermediate.projects.filter((item) => projectIsTrashed(item, intermediate)).map((item) => item.id),
+        )
+        nextProjects = unarchiveArchivedAncestorsInProjects(nextProjects, root.id, trashedAfter)
+      }
       const nextState = withCleanBatches({
         ...state,
-        projects: state.projects.map((item) => restoredIds.has(item.id) ? { ...item, version: item.version + 1 } : item),
-        trash: state.trash.filter((item) => item.id !== entry.id),
+        projects: nextProjects,
+        trash: nextTrash,
       }, nextBatches)
       store.saveState(nextState)
       return { kind: 'project', restoredCount: restoredIds.size }
@@ -190,4 +261,32 @@ export const trashHandlers: Record<string, MockCommandHandler> = {
     store.saveState(nextState)
     return { deletedProjectCount: 0, deletedReminderCount }
   },
+
+  preview_expired_trash: (_store, state, args) => {
+    const retentionDays = Number(args.retentionDays)
+    if (![0, 30, 90].includes(retentionDays)) {
+      mockFail('INVALID_INPUT', 'Trash auto-clean retention must be 0 (never), 30, or 90 days')
+    }
+    if (retentionDays <= 0) {
+      return { retentionDays, expiredProjectEntries: 0, expiredReminderEntries: 0, totalExpiredEntries: 0 }
+    }
+    const cutoffMs = Date.now() - retentionDays * 86_400_000
+    let expiredProjectEntries = 0
+    let expiredReminderEntries = 0
+    for (const entry of state.trash) {
+      const ts = Date.parse(entry.deletedAt)
+      if (!Number.isNaN(ts) && ts <= cutoffMs) {
+        if (entry.kind === 'project') expiredProjectEntries += 1
+        else expiredReminderEntries += 1
+      }
+    }
+    return {
+      retentionDays,
+      expiredProjectEntries,
+      expiredReminderEntries,
+      totalExpiredEntries: expiredProjectEntries + expiredReminderEntries,
+    }
+  },
+
+  purge_expired_trash: (store, state, args) => runMockPurgeExpiredTrash(store, state, args.retentionDays),
 }

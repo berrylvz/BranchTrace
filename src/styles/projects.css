@@ -142,6 +142,59 @@
   font-size: var(--font-size-sm);
 }
 
+.filter-chip-divider {
+  width: 1px;
+  height: 16px;
+  margin: 0 2px;
+  background: var(--color-border);
+}
+
+.filter-chip-count {
+  padding: 0 5px;
+  border-radius: var(--radius-full);
+  background: var(--color-surface-hover);
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-xs);
+  font-weight: 600;
+  line-height: 16px;
+}
+
+.filter-chip.active .filter-chip-count {
+  background: var(--color-primary-ring);
+  color: var(--color-primary);
+}
+
+.archived-search-hint {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 12px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-subtle);
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-sm);
+}
+
+.project-row.is-archived {
+  opacity: .84;
+}
+
+.project-row.is-archived:hover,
+.project-row.is-archived:focus-within {
+  opacity: 1;
+}
+
+.archived-badge {
+  gap: 4px;
+}
+
+.unarchive-quick-btn {
+  height: 24px;
+  padding: 0 8px;
+  font-size: var(--font-size-xs);
+}
+
 /* Project Tree Container */
 .project-list {
   overflow-x: auto;
@@ -425,6 +478,8 @@
   align-items: center;
   gap: 2.5px;
 }
+.activity-timeline-grid.window-14 { gap: 2px; }
+.activity-timeline-grid.window-21 { gap: 1.5px; }
 
 .activity-cell {
   width: 9px;
@@ -434,6 +489,8 @@
   flex: 0 0 auto;
   transition: transform var(--transition-fast);
 }
+.activity-timeline-grid.window-14 .activity-cell { width: 7px; height: 9px; }
+.activity-timeline-grid.window-21 .activity-cell { width: 5.5px; height: 9px; border-radius: 1.5px; }
 .activity-cell.has-progress { background: var(--heatmap-progress); }
 .activity-cell.is-completed { background: var(--heatmap-completed); }
 .activity-cell.is-today {
@@ -450,6 +507,74 @@
   font-size: var(--font-size-xs);
   color: var(--color-text-secondary);
   font-variant-numeric: tabular-nums;
+}
+
+/* Daily Plan Status & Hover/Focus Plan Action Slot (Fixed width to align across rows) */
+.plan-slot {
+  width: 124px;
+  flex: 0 0 124px;
+  display: flex;
+  justify-content: flex-end;
+}
+
+.plan-button {
+  width: 100%;
+  min-height: 27px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 0 9px;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-md);
+  color: var(--color-text-secondary);
+  background: var(--color-surface);
+  font-size: var(--font-size-sm);
+  font-weight: 500;
+  white-space: nowrap;
+  transition: opacity var(--transition-fast), background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast);
+}
+
+.project-row .plan-button:not(.checked) {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.project-row:hover .plan-button:not(.checked),
+.project-row:focus-within .plan-button:not(.checked),
+.project-row .plan-button:not(.checked)[aria-busy="true"] {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.project-row:hover .plan-button:not(.checked):disabled,
+.project-row:focus-within .plan-button:not(.checked):disabled,
+.project-row .plan-button:not(.checked)[aria-busy="true"]:disabled {
+  opacity: .5;
+}
+
+.project-row .plan-button:not(.checked):hover:not(:disabled) {
+  color: var(--color-primary);
+  border-color: var(--color-primary);
+  background: var(--color-primary-soft);
+}
+
+.plan-button.checked {
+  color: var(--color-primary);
+  border-color: transparent;
+  background: var(--color-primary-soft);
+  font-weight: 600;
+}
+
+.project-row:hover .plan-button.checked:not(:disabled),
+.project-row:focus-within .plan-button.checked:not(:disabled) {
+  border-color: var(--color-primary-ring);
+}
+
+.project-row .plan-button.checked:hover:not(:disabled) {
+  border-color: var(--color-primary);
+  background: var(--color-primary-soft);
+  color: var(--color-primary);
 }
 
 /* Daily Progress Status & Hover/Focus Log Action Slot (Fixed width to align across rows) */
@@ -682,8 +807,19 @@
   font-variant-numeric: tabular-nums;
 }
 
+:root[data-font-scale="lg"] .plan-slot {
+  width: 132px;
+  flex-basis: 132px;
+}
+
+:root[data-font-scale="lg"] .progress-slot {
+  width: 120px;
+  flex-basis: 120px;
+}
+
 @media (hover: none) {
   .project-row .drag-handle,
+  .project-row .plan-button:not(.checked),
   .project-row .progress-button:not(.checked),
   .project-row .row-quick-actions .add-child-button,
   .project-row .row-quick-actions .more-button {
@@ -692,6 +828,7 @@
   }
 
   .project-row .drag-handle:disabled,
+  .project-row .plan-button:not(.checked):disabled,
   .project-row .progress-button:not(.checked):disabled,
   .project-row .row-quick-actions .add-child-button:disabled,
   .project-row .row-quick-actions .more-button:disabled {
@@ -708,5 +845,8 @@
   .projects-toolbar-right { justify-content: stretch; }
   .project-search-box,
   .create-bar { flex: 1 1 100%; width: 100%; max-width: none; }
+  .plan-slot { width: 112px; flex-basis: 112px; }
   .progress-slot { width: 96px; flex-basis: 96px; }
+  .plan-button,
+  .progress-button { padding: 0 6px; gap: 4px; }
 }

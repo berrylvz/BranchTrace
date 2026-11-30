@@ -20,7 +20,8 @@ export function MoveProjectDialog({
   onClose: () => void
 }) {
   const currentParent = project.parentId ?? ''
-  const options = useMemo(() => createMoveTreeOptions(project.id, projects), [project.id, projects])
+  const visibleProjects = useMemo(() => projects.filter((item) => !item.archivedAt), [projects])
+  const options = useMemo(() => createMoveTreeOptions(project.id, visibleProjects), [project.id, visibleProjects])
   const [selected, setSelected] = useState(currentParent)
   const { submitting, error, submit } = useDialogSubmit(onClose)
   const listRef = useRef<HTMLDivElement>(null)

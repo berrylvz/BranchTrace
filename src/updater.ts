@@ -1,6 +1,7 @@
 import { getBundleType, getVersion } from '@tauri-apps/api/app'
 import { invoke } from '@tauri-apps/api/core'
 import type { DownloadEvent, Update } from '@tauri-apps/plugin-updater'
+import { resolveEffectiveTimeZone } from './timezones.ts'
 
 export const SUPPORTED_UPDATER_BUNDLES = ['deb', 'rpm', 'appimage', 'nsis', 'msi', 'app'] as const
 export type SupportedUpdaterBundle = (typeof SUPPORTED_UPDATER_BUNDLES)[number]
@@ -130,11 +131,12 @@ export function formatBundleLabel(bundleType: string | null, isDesktop: boolean)
   }
 }
 
-export function formatUpdateDate(date: string | null): string | null {
+export function formatUpdateDate(date: string | null, timeZone?: string): string | null {
   if (!date) return null
   const parsed = new Date(date)
   if (Number.isNaN(parsed.getTime())) return date
   return new Intl.DateTimeFormat('en-US', {
+    timeZone: resolveEffectiveTimeZone(timeZone),
     year: 'numeric',
     month: 'short',
     day: 'numeric',

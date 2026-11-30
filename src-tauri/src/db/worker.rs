@@ -63,6 +63,25 @@ impl DbHandle {
         }
     }
 
+    pub fn enqueue<F>(&self, operation: F) -> Result<(), ApiError>
+    where
+        F: FnOnce(&mut Connection) + Send + 'static,
+    {
+        let sender = {
+            let guard = self
+                .inner
+                .sender
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            guard
+                .clone()
+                .ok_or_else(|| ApiError::new(ErrorCode::DbError, "Database is shutting down"))?
+        };
+        sender
+            .send(Box::new(operation))
+            .map_err(|_| ApiError::new(ErrorCode::DbError, "Database worker thread has stopped"))
+    }
+
     pub async fn call<T, F>(&self, operation: F) -> Result<T, ApiError>
     where
         T: Send + 'static,

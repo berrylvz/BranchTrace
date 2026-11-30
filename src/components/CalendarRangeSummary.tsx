@@ -1,20 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import {
-  loadRangeBreakdownMode,
-  loadRangeHideEmpty,
-  saveRangeBreakdownMode,
-  saveRangeHideEmpty,
-} from '../preferences'
-import type { RangeBreakdownMode } from '../preferences'
-import {
   computeRangeSummary,
   detectRangePreset,
   formatProjectParentSummary,
   MAX_RANGE_DAYS,
 } from '../range-summary'
 import type { RangePresetId, RangeProjectBreakdownItem, RangeSummaryStats } from '../range-summary'
-import type { DailyDayDto, DailyRangeDto, ISODate } from '../types'
+import { useAppSettingsContext } from '../SettingsContext'
+import type { DailyDayDto, DailyRangeDto, DateFormat, ISODate, RangeBreakdownMode } from '../types'
 import {
   daysBetween,
   formatFullDate,
@@ -83,8 +77,10 @@ export function CalendarRangeSummary({
   onOpenProjectDetail: (projectId: string) => void
   onAction: ActionRunner
 }) {
-  const [breakdownMode, setBreakdownMode] = useState<RangeBreakdownMode>(() => loadRangeBreakdownMode())
-  const [hideEmptyDays, setHideEmptyDays] = useState<boolean>(() => loadRangeHideEmpty())
+  const { settings, updateSettings } = useAppSettingsContext()
+  const breakdownMode = settings.defaultRangeBreakdown
+  const hideEmptyDays = settings.rangeHideEmptyDays
+  const dateFormat = settings.dateFormat
   const [collapsedDays, setCollapsedDays] = useState<Record<string, boolean>>({})
   const timelineRef = useRef<HTMLDivElement>(null)
 
@@ -111,13 +107,11 @@ export function CalendarRangeSummary({
   }, [range?.startDate, range?.endDate])
 
   const handleBreakdownChange = (next: RangeBreakdownMode) => {
-    setBreakdownMode(next)
-    saveRangeBreakdownMode(next)
+    void updateSettings({ defaultRangeBreakdown: next }, { key: 'settings:range-breakdown', keepNotice: true })
   }
 
   const handleHideEmptyChange = (checked: boolean) => {
-    setHideEmptyDays(checked)
-    saveRangeHideEmpty(checked)
+    void updateSettings({ rangeHideEmptyDays: checked }, { key: 'settings:range-hide-empty', keepNotice: true })
   }
 
   const setAllCollapsed = (collapsed: boolean) => {
@@ -198,6 +192,7 @@ export function CalendarRangeSummary({
       <RangeOverviewCard
         stats={stats}
         activeDayDate={activeDayDate}
+        dateFormat={dateFormat}
         onSelectDay={handleChartSelectDay}
       />
 
@@ -223,6 +218,7 @@ export function CalendarRangeSummary({
       {breakdownMode === 'projects' ? <RangeProjectBreakdownView
         range={range}
         stats={stats}
+        dateFormat={dateFormat}
         pendingKey={pendingKey}
         onSelectDay={onSelectDay}
         onOpenProjectDetail={onOpenProjectDetail}
@@ -235,6 +231,7 @@ export function CalendarRangeSummary({
             key={day.date}
             day={day}
             today={range.today}
+            dateFormat={dateFormat}
             isSelected={activeDayDate === day.date}
             collapsed={Boolean(collapsedDays[day.date])}
             pendingKey={pendingKey}
@@ -252,10 +249,12 @@ export function CalendarRangeSummary({
 function RangeOverviewCard({
   stats,
   activeDayDate,
+  dateFormat,
   onSelectDay,
 }: {
   stats: RangeSummaryStats
   activeDayDate: ISODate | null
+  dateFormat: DateFormat
   onSelectDay: (date: ISODate) => void
 }) {
   const maxDaily = useMemo(
@@ -327,8 +326,8 @@ function RangeOverviewCard({
             ? `${day.weekday} ${day.dayNumber}`
             : String(day.dayNumber)
           const tooltip = day.isFuture
-            ? `${formatFullDate(day.date)} · Upcoming`
-            : `${formatFullDate(day.date)} · ${day.completedCount} completed, ${day.progressCount} progress ${day.progressCount === 1 ? 'log' : 'logs'}${day.remindersDoneCount > 0 ? `, ${day.remindersDoneCount} reminders done` : ''}`
+            ? `${formatFullDate(day.date, dateFormat)} · Upcoming`
+            : `${formatFullDate(day.date, dateFormat)} · ${day.completedCount} completed, ${day.progressCount} progress ${day.progressCount === 1 ? 'log' : 'logs'}${day.remindersDoneCount > 0 ? `, ${day.remindersDoneCount} reminders done` : ''}`
 
           return <button
             key={day.date}
@@ -356,6 +355,7 @@ function RangeOverviewCard({
 function RangeProjectBreakdownView({
   range,
   stats,
+  dateFormat,
   pendingKey,
   onSelectDay,
   onOpenProjectDetail,
@@ -363,6 +363,7 @@ function RangeProjectBreakdownView({
 }: {
   range: DailyRangeDto
   stats: RangeSummaryStats
+  dateFormat: DateFormat
   pendingKey: string | null
   onSelectDay: (date: ISODate) => void
   onOpenProjectDetail: (projectId: string) => void
@@ -405,7 +406,7 @@ function RangeProjectBreakdownView({
             progressedSameDay: item.progressedSameDay,
           }}
           completed
-          dateBadge={formatMonthDay(item.completedDate)}
+          dateBadge={formatMonthDay(item.completedDate, dateFormat)}
           onOpenProjectDetail={onOpenProjectDetail}
         />)}
       </div>
@@ -419,7 +420,7 @@ function RangeProjectBreakdownView({
           <span className="count-label">{stats.projectBreakdown.length}</span>
         </div>
         <span className="range-section-caption">
-          {formatMonthDay(range.startDate)} – {formatMonthDay(range.endDate)}
+          {formatMonthDay(range.startDate, dateFormat)} – {formatMonthDay(range.endDate, dateFormat)}
         </span>
       </header>
       <div className="range-project-list">
@@ -428,6 +429,7 @@ function RangeProjectBreakdownView({
           item={item}
           days={range.days}
           today={range.today}
+          dateFormat={dateFormat}
           onOpenProjectDetail={onOpenProjectDetail}
         />)}
       </div>
@@ -463,8 +465,8 @@ function RangeProjectBreakdownView({
               showDeleteButton
               dateLink={{
                 date: item.reminder.scheduledDate,
-                label: formatMonthDay(item.reminder.scheduledDate),
-                title: `Scheduled for ${formatFullDate(item.reminder.scheduledDate)} · Open day details`,
+                label: formatMonthDay(item.reminder.scheduledDate, dateFormat),
+                title: `Scheduled for ${formatFullDate(item.reminder.scheduledDate, dateFormat)} · Open day details`,
               }}
               onJumpToDate={onSelectDay}
               onAction={onAction}
@@ -484,8 +486,8 @@ function RangeProjectBreakdownView({
               showDeleteButton
               dateLink={{
                 date: item.reminder.scheduledDate,
-                label: formatMonthDay(item.reminder.scheduledDate),
-                title: `Scheduled for ${formatFullDate(item.reminder.scheduledDate)} · Open day details`,
+                label: formatMonthDay(item.reminder.scheduledDate, dateFormat),
+                title: `Scheduled for ${formatFullDate(item.reminder.scheduledDate, dateFormat)} · Open day details`,
               }}
               onJumpToDate={onSelectDay}
               onAction={onAction}
@@ -507,8 +509,8 @@ function RangeProjectBreakdownView({
                 showDeleteButton
                 dateLink={{
                   date: targetDate,
-                  label: formatMonthDay(targetDate),
-                  title: `Completed on ${formatFullDate(targetDate)} · Open day details`,
+                  label: formatMonthDay(targetDate, dateFormat),
+                  title: `Completed on ${formatFullDate(targetDate, dateFormat)} · Open day details`,
                 }}
                 onJumpToDate={onSelectDay}
                 onAction={onAction}
@@ -529,8 +531,8 @@ function RangeProjectBreakdownView({
               showDeleteButton
               dateLink={{
                 date: item.reminder.scheduledDate,
-                label: formatMonthDay(item.reminder.scheduledDate),
-                title: `Scheduled for ${formatFullDate(item.reminder.scheduledDate)} · Open day details`,
+                label: formatMonthDay(item.reminder.scheduledDate, dateFormat),
+                title: `Scheduled for ${formatFullDate(item.reminder.scheduledDate, dateFormat)} · Open day details`,
               }}
               onJumpToDate={onSelectDay}
               onAction={onAction}
@@ -546,11 +548,13 @@ function RangeProjectStripRow({
   item,
   days,
   today,
+  dateFormat,
   onOpenProjectDetail,
 }: {
   item: RangeProjectBreakdownItem
   days: DailyDayDto[]
   today: ISODate
+  dateFormat: DateFormat
   onOpenProjectDetail: (projectId: string) => void
 }) {
   const progressSet = useMemo(() => new Set(item.progressDates), [item.progressDates])
@@ -569,7 +573,7 @@ function RangeProjectStripRow({
       <div className="range-project-text">
         <span className="range-project-heading">
           <strong>{item.title}</strong>
-          {item.completedDate && <Badge tone="completed">Done {formatMonthDay(item.completedDate)}</Badge>}
+          {item.completedDate && <Badge tone="completed">Done {formatMonthDay(item.completedDate, dateFormat)}</Badge>}
         </span>
         {meta && <small>{meta}</small>}
       </div>
@@ -588,10 +592,10 @@ function RangeProjectStripRow({
                 ? 'is-progress'
                 : 'is-empty'
           const cellTitle = isCompletedDay
-            ? `${formatFullDate(day.date)} · Completed${hasProgress ? ' & Progressed' : ''}`
+            ? `${formatFullDate(day.date, dateFormat)} · Completed${hasProgress ? ' & Progressed' : ''}`
             : hasProgress
-              ? `${formatFullDate(day.date)} · Progressed`
-              : `${formatFullDate(day.date)} · No activity`
+              ? `${formatFullDate(day.date, dateFormat)} · Progressed`
+              : `${formatFullDate(day.date, dateFormat)} · No activity`
           return <span
             key={day.date}
             className={`range-strip-cell ${cellClass} ${day.date === today ? 'is-today' : ''}`}
@@ -609,6 +613,7 @@ function RangeProjectStripRow({
 function RangeTimelineDayCard({
   day,
   today,
+  dateFormat,
   isSelected,
   collapsed,
   pendingKey,
@@ -619,6 +624,7 @@ function RangeTimelineDayCard({
 }: {
   day: DailyDayDto
   today: ISODate
+  dateFormat: DateFormat
   isSelected: boolean
   collapsed: boolean
   pendingKey: string | null
@@ -638,7 +644,7 @@ function RangeTimelineDayCard({
   return <article
     data-day-date={day.date}
     className={`timeline-day-card ${isToday ? 'today' : ''} ${isSelected ? 'selected' : ''} ${!hasAny ? 'is-empty' : ''}`}
-    aria-label={formatFullDate(day.date)}
+    aria-label={formatFullDate(day.date, dateFormat)}
     aria-current={isSelected ? 'date' : undefined}
   >
     <div className="timeline-day-header-row">
@@ -650,7 +656,7 @@ function RangeTimelineDayCard({
       >
         <div className="timeline-day-header-left">
           <ChevronRightIcon size={14} className={`tree-chevron ${!collapsed ? 'expanded' : ''}`} />
-          <span className="timeline-day-date">{formatWeekdayShort(day.date)}, {formatMonthDay(day.date)}</span>
+          <span className="timeline-day-date">{formatWeekdayShort(day.date)}, {formatMonthDay(day.date, dateFormat)}</span>
           {isToday && <Badge tone="primary">Today</Badge>}
           {isSelected && !isToday && <Badge tone="completed">Selected</Badge>}
         </div>
@@ -665,7 +671,7 @@ function RangeTimelineDayCard({
         type="button"
         className="icon-button timeline-day-panel-btn"
         onClick={() => onSelectDay(day.date)}
-        aria-label={`Open day panel for ${formatFullDate(day.date)}`}
+        aria-label={`Open day panel for ${formatFullDate(day.date, dateFormat)}`}
         title="Open day panel (add or reorder reminders)"
       ><CalendarIcon size={13} /></button>
     </div>

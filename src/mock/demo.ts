@@ -1,3 +1,4 @@
+import { DEFAULT_APP_SETTINGS } from '../preferences.ts'
 import type { ProjectDto, ReminderDto, TrashEntryDto } from '../types'
 import { addDays, todayIsoDate } from '../ui-format.ts'
 import type { MockState } from './store.ts'
@@ -118,6 +119,35 @@ export function createDemoMockState(anchorToday = todayIsoDate()): MockState {
     { id: P_TRASH_PUSH, parentId: P_TRASH_MOBILE, title: 'Push Notification Spike', status: 'active', sortOrder: 2048, progressOffsets: [-21] },
   ]
 
+  const planSeeds: { projectId: string; dateOffset: number; sortOrder: number }[] = [
+    { projectId: P_RELEASE, dateOffset: -2, sortOrder: 1024 },
+    { projectId: P_SQLITE_WAL, dateOffset: -2, sortOrder: 2048 },
+    { projectId: P_TOKIO_CHANNELS, dateOffset: -2, sortOrder: 3072 },
+    { projectId: P_PORTABILITY, dateOffset: -1, sortOrder: 1024 },
+    { projectId: P_A11Y_AUDIT, dateOffset: -1, sortOrder: 2048 },
+    { projectId: P_ASYNC_RUNTIME, dateOffset: -1, sortOrder: 3072 },
+    { projectId: P_LONG_RUN, dateOffset: -1, sortOrder: 4096 },
+    { projectId: P_SQLITE_WAL, dateOffset: 0, sortOrder: 1024 },
+    { projectId: P_STARTUP_FALLBACK, dateOffset: 0, sortOrder: 2048 },
+    { projectId: P_CLI_SWITCH, dateOffset: 0, sortOrder: 3072 },
+    { projectId: P_A11Y_AUDIT, dateOffset: 0, sortOrder: 4096 },
+    { projectId: P_CLI_SWITCH, dateOffset: 1, sortOrder: 1024 },
+    { projectId: P_TOKIO_CHANNELS, dateOffset: 1, sortOrder: 2048 },
+  ]
+  const dailyPlans: NonNullable<MockState['dailyPlans']> = {}
+  for (const seed of planSeeds) {
+    const planDate = addDays(anchorToday, seed.dateOffset)
+    const entry = {
+      projectId: seed.projectId,
+      sortOrder: seed.sortOrder,
+      createdAt: shiftedTimestamp(anchorToday, Math.min(seed.dateOffset, 0), 8, 30),
+    }
+    const bucket = dailyPlans[planDate]
+    if (bucket) bucket.push(entry)
+    else dailyPlans[planDate] = [entry]
+  }
+  const todayPlannedIds = new Set((dailyPlans[anchorToday] ?? []).map((entry) => entry.projectId))
+
   const progress: Record<string, string[]> = {}
   const projects: ProjectDto[] = projectSeeds.map((seed) => {
     const dates = (seed.progressOffsets ?? []).map((offset) => addDays(anchorToday, offset)).sort()
@@ -129,12 +159,14 @@ export function createDemoMockState(anchorToday = todayIsoDate()): MockState {
       status: seed.status,
       completedDate: seed.completedOffset !== undefined ? addDays(anchorToday, seed.completedOffset) : null,
       canceledDate: seed.canceledOffset !== undefined ? addDays(anchorToday, seed.canceledOffset) : null,
+      archivedAt: null,
       sortOrder: seed.sortOrder,
       version: 0,
       isExpanded: seed.isExpanded ?? true,
       recentProgressDates: dates.slice(-3),
       progressCount: dates.length,
       progressedToday: dates.includes(anchorToday),
+      plannedToday: todayPlannedIds.has(seed.id),
     }
   })
 
@@ -251,9 +283,11 @@ export function createDemoMockState(anchorToday = todayIsoDate()): MockState {
   return {
     projects,
     progress,
+    dailyPlans,
     reminders,
     trash,
     trashBatches,
     themeMode: 'system',
+    settings: { ...DEFAULT_APP_SETTINGS },
   }
 }

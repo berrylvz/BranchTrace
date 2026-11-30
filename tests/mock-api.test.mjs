@@ -231,9 +231,16 @@ test('month calendar returns full Mon-Sun grid, project counts, planned, cross-d
     }],
   })
 
-  const p1 = await seededApi.createProject('Completed and progressed')
+  const parent = await seededApi.createProject('Parent')
+  const p1 = await seededApi.createProject('Completed and progressed', parent.id)
   const p1Prog = await seededApi.setProjectProgress(p1.id, today, true, p1.version)
   await seededApi.completeProject(p1.id, p1Prog.version)
+
+  const dupDone = await seededApi.createProject('Duplicate work')
+  await seededApi.completeProject(dupDone.id, dupDone.version)
+
+  const dupProg = await seededApi.createProject('Duplicate work')
+  await seededApi.setProjectProgress(dupProg.id, today, true, dupProg.version)
 
   const p2 = await seededApi.createProject('Progressed only')
   await seededApi.setProjectProgress(p2.id, today, true, p2.version)
@@ -252,8 +259,22 @@ test('month calendar returns full Mon-Sun grid, project counts, planned, cross-d
   const todayCell = cal.days.find((day) => day.date === today)
   assert.ok(todayCell)
   assert.equal(todayCell.inCurrentMonth, true)
-  assert.equal(todayCell.completedProjectCount, 1)
-  assert.equal(todayCell.progressedProjectCount, 1)
+  assert.equal(todayCell.completedProjectCount, 2)
+  assert.equal(todayCell.progressedProjectCount, 2)
+  assert.deepEqual(
+    todayCell.completedProjects.map((item) => item.title),
+    ['Completed and progressed', 'Duplicate work'],
+  )
+  assert.deepEqual(todayCell.completedProjects[0].parentPath, ['Parent'])
+  assert.equal(todayCell.completedProjects[0].progressedSameDay, true)
+  assert.equal(todayCell.completedProjects[1].progressedSameDay, false)
+  assert.deepEqual(
+    todayCell.progressedProjects.map((item) => item.title),
+    ['Duplicate work', 'Progressed only'],
+  )
+  assert.ok(todayCell.completedProjects[1].shortId)
+  assert.ok(todayCell.progressedProjects[0].shortId)
+  assert.notEqual(todayCell.completedProjects[1].shortId, todayCell.progressedProjects[0].shortId)
   assert.deepEqual(todayCell.plannedReminders.map((item) => item.reminder.id), [rToday.id])
   assert.deepEqual(todayCell.crossDayCompletedReminders.map((item) => item.reminder.id), [rTomorrow.id])
   assert.deepEqual(cal.overdueReminders.map((item) => item.reminder.id), ['overdue-past'])
@@ -311,6 +332,13 @@ test('default browser mock initializes with complete showcase demo dataset', asy
   const month = await api.getMonthCalendar(today.slice(0, 7))
   assert.equal(month.overdueReminders.length, 3)
   assert.equal(month.overdueReminders[0].reminder.title, 'Renew annual SSL certificate')
+  const monthToday = month.days.find((day) => day.date === today)
+  assert.ok(monthToday)
+  assert.equal(monthToday.completedProjects.length, monthToday.completedProjectCount)
+  assert.equal(monthToday.progressedProjects.length, monthToday.progressedProjectCount)
+  assert.ok(monthToday.completedProjects.some((item) => item.progressedSameDay === true))
+  assert.ok(monthToday.completedProjects.some((item) => item.shortId === 'a4c1f'))
+  assert.ok(monthToday.progressedProjects.some((item) => item.shortId === 'a4c1e'))
 
   const projectTrash = await api.listTrash('project')
   assert.equal(projectTrash.length, 4)
@@ -325,4 +353,184 @@ test('default browser mock initializes with complete showcase demo dataset', asy
   const restored = await api.restoreTrashEntry(nestedParent.id)
   assert.equal(restored.restoredCount, 2)
   assert.ok((await api.listTrash('project')).some((e) => e.id === nestedChild.id))
+
+  // Showcase demo dataset includes daily plans with yesterday carry-over candidates.
+  const todayPlan = await api.getDailyPlan()
+  assert.equal(todayPlan.items.length, 4)
+  assert.equal(todayPlan.editable, true)
+  assert.equal(todayPlan.carryOverCandidateCount, 2)
+  assert.equal(todayPlan.overdueReminders.length, 3)
+  assert.ok(todayPlan.unplannedProgressed.length > 0)
+})
+
+test('daily plan mock commands enforce date/status guards, reorder, carry-over, and trash visibility', async () => {
+  const { api } = await createMockApi()
+  const { today } = await api.getClockContext()
+  const yesterday = shiftDate(today, -1)
+  const tomorrow = shiftDate(today, 1)
+
+  const p1 = await api.createProject('Alpha')
+  const p2 = await api.createProject('Beta')
+  const done = await api.createProject('Done')
+  await api.completeProject(done.id, done.version)
+
+  // Past date and terminal project rejected.
+  await assert.rejects(
+    api.addProjectsToPlan(yesterday, [p1.id]),
+    (error) => error.code === 'SCHEDULE_IN_PAST',
+  )
+  await assert.rejects(
+    api.addProjectsToPlan(today, [done.id]),
+    (error) => error.code === 'INVALID_STATUS_TRANSITION',
+  )
+
+  // Add idempotently and reflect plannedToday in project tree.
+  const added = await api.addProjectsToPlan(undefined, [p1.id, p2.id, p1.id])
+  assert.deepEqual(added.items.map((i) => i.project.projectId), [p1.id, p2.id])
+  const tree = await api.getProjectTree()
+  assert.equal(tree.find((p) => p.id === p1.id).plannedToday, true)
+
+  // Reorder requires exact membership.
+  await assert.rejects(
+    api.reorderDailyPlan(today, [p1.id]),
+    (error) => error.code === 'REORDER_MEMBERSHIP_MISMATCH',
+  )
+  const reordered = await api.reorderDailyPlan(today, [p2.id, p1.id])
+  assert.deepEqual(reordered.items.map((i) => i.project.projectId), [p2.id, p1.id])
+
+  // Trashing hides from plan; restoring brings it back.
+  const trashed = await api.trashProject(p2.id)
+  assert.deepEqual((await api.getDailyPlan()).items.map((i) => i.project.projectId), [p1.id])
+  await api.restoreTrashEntry(trashed.id)
+  assert.equal((await api.getDailyPlan()).items.length, 2)
+
+  // Carry over from today to tomorrow skips progressed projects.
+  await api.setProjectProgress(p1.id, today, true, p1.version)
+  const carried = await api.carryOverDailyPlan(today, tomorrow)
+  assert.equal(carried.carriedCount, 1)
+  assert.deepEqual(carried.plan.items.map((i) => i.project.projectId), [p2.id])
+
+  // Remove from today's plan updates plannedToday.
+  await api.removeProjectFromPlan(today, p1.id)
+  assert.equal((await api.getProjectTree()).find((p) => p.id === p1.id).plannedToday, false)
+})
+
+test('mock auto-archive enforces strict subtree safety, unarchive exemption, sibling reorder, and preserves calendar history', async () => {
+  const { api } = await createMockApi()
+  const { today } = await api.getClockContext()
+  const oldDate = shiftDate(today, -40)
+  const recentDate = shiftDate(today, -10)
+
+  const activeParent = await api.createProject('Active Parent')
+  const oldChild = await api.createProject('Old Completed Child', activeParent.id)
+  const oldChildDone = await api.completeProject(oldChild.id, oldChild.version)
+  await api.updateProjectTerminalDate(oldChild.id, oldDate, oldChildDone.version)
+
+  const protectedParent = await api.createProject('Protected Completed Parent')
+  const ppDone = await api.completeProject(protectedParent.id, protectedParent.version)
+  await api.updateProjectTerminalDate(protectedParent.id, oldDate, ppDone.version)
+  const ppActiveChild = await api.createProject('Active Sub', protectedParent.id)
+
+  const recentCompleted = await api.createProject('Recent Completed')
+  const rcDone = await api.completeProject(recentCompleted.id, recentCompleted.version)
+  await api.updateProjectTerminalDate(recentCompleted.id, recentDate, rcDone.version)
+
+  const preview = await api.previewAutoArchiveCompleted(30)
+  assert.equal(preview.eligibleProjectCount, 1)
+  assert.equal(preview.eligibleRootCount, 0)
+  assert.equal(preview.eligibleSubprojectCount, 1)
+  assert.equal(preview.protectedParentCount, 1)
+
+  const archived = await api.archiveExpiredCompletedProjects(30)
+  assert.equal(archived.archivedProjectCount, 1)
+
+  const tree = await api.getProjectTree()
+  const oldChildAfter = tree.find((p) => p.id === oldChild.id)
+  assert.ok(oldChildAfter.archivedAt)
+  assert.equal(tree.find((p) => p.id === protectedParent.id).archivedAt, null)
+  assert.equal(tree.find((p) => p.id === recentCompleted.id).archivedAt, null)
+
+  // Calendar history still shows archived project's completion date.
+  const oldMonth = await api.getMonthCalendar(oldDate.slice(0, 7))
+  const oldDay = oldMonth.days.find((d) => d.date === oldDate)
+  assert.ok(oldDay.completedProjects.some((item) => item.projectId === oldChild.id))
+
+  // Creating a child under an archived project is rejected.
+  await assert.rejects(
+    api.createProject('Blocked Child', oldChild.id),
+    (error) => error.code === 'INVALID_PARENT',
+  )
+
+  // Reordering visible siblings under activeParent succeeds (excludes archived oldChild).
+  const activeSiblingA = await api.createProject('Visible A', activeParent.id)
+  const activeSiblingB = await api.createProject('Visible B', activeParent.id)
+  const reordered = await api.reorderProjectSiblings(activeParent.id, [activeSiblingB.id, activeSiblingA.id])
+  assert.deepEqual(reordered.map((p) => p.id), [activeSiblingB.id, activeSiblingA.id])
+
+  // Unarchiving marks project exempt so auto-archive does not immediately re-archive it.
+  const unarchived = await api.unarchiveProject(oldChild.id, oldChildAfter.version)
+  assert.equal(unarchived.archivedAt, null)
+  const previewAfterUnarchive = await api.previewAutoArchiveCompleted(30)
+  assert.equal(previewAfterUnarchive.eligibleProjectCount, 0)
+
+  // Manual archive rejects parent with active child, succeeds once child is completed.
+  const ppCurrent = (await api.getProjectTree()).find((p) => p.id === protectedParent.id)
+  await assert.rejects(
+    api.archiveProject(protectedParent.id, ppCurrent.version),
+    (error) => error.code === 'INVALID_STATUS_TRANSITION',
+  )
+  await api.completeProject(ppActiveChild.id, ppActiveChild.version)
+  const manuallyArchived = await api.archiveProject(protectedParent.id, ppCurrent.version)
+  assert.ok(manuallyArchived.archivedAt)
+  assert.ok((await api.getProjectTree()).find((p) => p.id === ppActiveChild.id).archivedAt)
+})
+
+test('mock timezone setting updates clock context and today across views', async () => {
+  const { api } = await createMockApi()
+  await api.updateAppSettings({ timeZone: 'Pacific/Kiritimati' })
+  const east = await api.getClockContext()
+  assert.equal(east.timeZoneId, 'Pacific/Kiritimati')
+  assert.equal(east.timeZoneOffset, 'UTC+14')
+  assert.equal(east.configuredTimeZone, 'Pacific/Kiritimati')
+
+  await api.updateAppSettings({ timeZone: 'Pacific/Niue' })
+  const west = await api.getClockContext()
+  assert.equal(west.timeZoneId, 'Pacific/Niue')
+  assert.equal(west.timeZoneOffset, 'UTC-11')
+  assert.ok(east.today > west.today)
+
+  const plan = await api.getDailyPlan()
+  assert.equal(plan.today, west.today)
+  assert.equal(plan.date, west.today)
+})
+
+test('mock startup automatically archives completed projects older than 30 days under default settings', async () => {
+  const { api: clockApi } = await createMockApi()
+  const { today } = await clockApi.getClockContext()
+  const oldDate = shiftDate(today, -45)
+
+  const { api } = await createMockApi({
+    projects: [
+      {
+        id: 'old-done',
+        parentId: null,
+        title: 'Old Done',
+        status: 'completed',
+        completedDate: oldDate,
+        canceledDate: null,
+        archivedAt: null,
+        sortOrder: 1024,
+        version: 0,
+        isExpanded: true,
+        recentProgressDates: [],
+        progressCount: 0,
+        progressedToday: false,
+        plannedToday: false,
+      },
+    ],
+  })
+
+  const tree = await api.getProjectTree()
+  assert.equal(tree.length, 1)
+  assert.ok(tree[0].archivedAt)
 })

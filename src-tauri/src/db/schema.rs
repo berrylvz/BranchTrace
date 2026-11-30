@@ -14,10 +14,20 @@ struct Migration {
     sql: &'static str,
 }
 
-const MIGRATIONS: &[Migration] = &[Migration {
-    version: 1,
-    sql: include_str!("../../migrations/001_initial.sql"),
-}];
+const MIGRATIONS: &[Migration] = &[
+    Migration {
+        version: 1,
+        sql: include_str!("../../migrations/001_initial.sql"),
+    },
+    Migration {
+        version: 2,
+        sql: include_str!("../../migrations/002_daily_plan.sql"),
+    },
+    Migration {
+        version: 3,
+        sql: include_str!("../../migrations/003_project_archive.sql"),
+    },
+];
 
 fn configure_and_migrate(connection: Connection) -> Result<Connection, ApiError> {
     connection

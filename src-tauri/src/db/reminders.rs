@@ -3,7 +3,7 @@ use super::repo::{
     require_reminder_version,
 };
 use super::support::{
-    check_reorder_membership, date_string, db_error, local_today, now_utc, parse_date, query_all,
+    app_today, check_reorder_membership, date_string, db_error, now_utc, parse_date, query_all,
     validate_title, with_write_tx,
 };
 use crate::models::{ApiError, ErrorCode, ItemStatus, ReminderDto};
@@ -55,7 +55,8 @@ pub(crate) fn create_reminder(
     title: &str,
     scheduled_date: &str,
 ) -> Result<ReminderDto, ApiError> {
-    create_reminder_on(connection, title, scheduled_date, local_today())
+    let today = app_today(connection);
+    create_reminder_on(connection, title, scheduled_date, today)
 }
 
 pub(crate) fn rename_reminder(
@@ -103,12 +104,13 @@ pub(crate) fn update_reminder_schedule(
     scheduled_date: &str,
     expected_version: i64,
 ) -> Result<ReminderDto, ApiError> {
+    let today = app_today(connection);
     update_reminder_schedule_on(
         connection,
         reminder_id,
         scheduled_date,
         expected_version,
-        local_today(),
+        today,
     )
 }
 
@@ -141,7 +143,8 @@ pub(crate) fn complete_reminder(
     reminder_id: &str,
     expected_version: i64,
 ) -> Result<ReminderDto, ApiError> {
-    complete_reminder_on(connection, reminder_id, expected_version, local_today())
+    let today = app_today(connection);
+    complete_reminder_on(connection, reminder_id, expected_version, today)
 }
 
 pub(super) fn cancel_reminder_on(
@@ -173,7 +176,8 @@ pub(crate) fn cancel_reminder(
     reminder_id: &str,
     expected_version: i64,
 ) -> Result<ReminderDto, ApiError> {
-    cancel_reminder_on(connection, reminder_id, expected_version, local_today())
+    let today = app_today(connection);
+    cancel_reminder_on(connection, reminder_id, expected_version, today)
 }
 
 pub(crate) fn restore_reminder(
@@ -235,13 +239,8 @@ pub(crate) fn update_reminder_completed_date(
     date: &str,
     expected_version: i64,
 ) -> Result<ReminderDto, ApiError> {
-    update_reminder_completed_date_on(
-        connection,
-        reminder_id,
-        date,
-        expected_version,
-        local_today(),
-    )
+    let today = app_today(connection);
+    update_reminder_completed_date_on(connection, reminder_id, date, expected_version, today)
 }
 
 pub(crate) fn reorder_reminders(

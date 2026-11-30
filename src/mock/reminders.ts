@@ -1,10 +1,10 @@
 import type { ReminderDto } from '../types'
-import { todayIsoDate } from '../ui-format.ts'
 import {
   activeReminderById,
   checkReorderMembership,
   checkVersion,
   mockFail,
+  mockToday,
   nextId,
   nextOrder,
   reminderIsTrashed,
@@ -21,7 +21,7 @@ function transitionReminderStatus(
 ): ReminderDto {
   const reminder = activeReminderById(state, String(args.reminderId))
   checkVersion(args.expectedVersion, reminder.version)
-  const today = todayIsoDate()
+  const today = mockToday(state)
   let updated: ReminderDto
   if (target === 'active') {
     if (reminder.status === 'active') {
@@ -70,7 +70,7 @@ export const reminderHandlers: Record<string, MockCommandHandler> = {
   create_reminder: (store, state, args) => {
     const title = validateTitle(args.title)
     const scheduledDate = validateIsoDate(args.scheduledDate)
-    if (scheduledDate < todayIsoDate()) {
+    if (scheduledDate < mockToday(state)) {
       mockFail('SCHEDULE_IN_PAST', 'Scheduled date must be today or in the future')
     }
     const siblings = state.reminders.filter((item) => item.scheduledDate === scheduledDate && !reminderIsTrashed(item.id, state))
@@ -103,7 +103,7 @@ export const reminderHandlers: Record<string, MockCommandHandler> = {
     const reminder = activeReminderById(state, String(args.reminderId))
     checkVersion(args.expectedVersion, reminder.version)
     const scheduledDate = validateIsoDate(args.scheduledDate)
-    if (scheduledDate < todayIsoDate()) {
+    if (scheduledDate < mockToday(state)) {
       mockFail('SCHEDULE_IN_PAST', 'Scheduled date must be today or in the future')
     }
     const sortOrder = nextOrder(state.reminders.filter((item) => item.scheduledDate === scheduledDate && !reminderIsTrashed(item.id, state)))
@@ -142,7 +142,7 @@ export const reminderHandlers: Record<string, MockCommandHandler> = {
       mockFail('INVALID_STATUS_TRANSITION', 'Only completed reminders can update their completed date')
     }
     const date = validateIsoDate(args.date)
-    if (date > todayIsoDate()) {
+    if (date > mockToday(state)) {
       mockFail('FUTURE_DATE_FORBIDDEN', 'Completed date cannot be in the future')
     }
     const updated: ReminderDto = { ...reminder, completedDate: date, version: reminder.version + 1 }

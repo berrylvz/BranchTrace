@@ -3,22 +3,27 @@
 mod db;
 mod models;
 
-use db::{clock_context, DbHandle};
+use db::{clock_context_for, DbHandle};
 pub use db::{create_demo_database_file, DemoSeedSummary};
 pub use models::{ApiError, ErrorCode};
 use models::{
-    ClockContext, DailyRangeDto, DailyWeekDto, DeleteResult, MonthCalendarDto, PreviewResult,
-    ProjectDetailDto, ProjectDto, ReminderDto, RestoreResult, TerminalStatus, ThemeSettings,
-    TrashEntryDto,
+    AppSettings, AppSettingsPatch, BackupSnapshotDto, CarryOverResultDto, ClockContext,
+    CompletedArchivePreviewDto, CompletedArchiveResultDto, DailyPlanDto, DailyRangeDto,
+    DailyWeekDto, DeleteResult, ImportBackupResultDto, MonthCalendarDto, PreviewResult,
+    ProjectDetailDto, ProjectDto, ReminderDto, RestoreResult, SqliteBackupResultDto,
+    StorageInfoDto, TerminalStatus, TrashEntryDto, TrashPurgePreviewDto, TrashPurgeResultDto,
+    WeekStartDay,
 };
 use rusqlite::Connection;
 use std::ffi::OsString;
 use std::path::PathBuf;
+use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::{Manager, RunEvent, WindowEvent};
 
 pub struct AppState {
     pub db: Result<DbHandle, ApiError>,
+    pub db_path: Option<PathBuf>,
     closing: AtomicBool,
 }
 
@@ -40,8 +45,19 @@ where
 }
 
 #[tauri::command]
-fn get_clock_context() -> ClockContext {
-    clock_context()
+async fn get_clock_context(state: tauri::State<'_, AppState>) -> Result<ClockContext, ApiError> {
+    let (week_start_day, time_zone) = match &state.db {
+        Ok(db) => db
+            .call(|conn| {
+                let week_start = db::settings::get_week_start_day(conn)?;
+                let tz = db::settings::get_time_zone(conn)?;
+                Ok((week_start, tz))
+            })
+            .await
+            .unwrap_or_else(|_| (WeekStartDay::Monday, "system".to_string())),
+        Err(_) => (WeekStartDay::Monday, "system".to_string()),
+    };
+    Ok(clock_context_for(week_start_day, &time_zone))
 }
 
 #[tauri::command]
@@ -219,6 +235,52 @@ async fn update_project_terminal_date(
 }
 
 #[tauri::command]
+async fn archive_project(
+    state: tauri::State<'_, AppState>,
+    project_id: String,
+    expected_version: i64,
+) -> Result<ProjectDto, ApiError> {
+    call_db(&state, move |conn| {
+        db::projects::archive_project(conn, &project_id, expected_version)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn unarchive_project(
+    state: tauri::State<'_, AppState>,
+    project_id: String,
+    expected_version: i64,
+) -> Result<ProjectDto, ApiError> {
+    call_db(&state, move |conn| {
+        db::projects::unarchive_project(conn, &project_id, expected_version)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn preview_auto_archive_completed(
+    state: tauri::State<'_, AppState>,
+    retention_days: i64,
+) -> Result<CompletedArchivePreviewDto, ApiError> {
+    call_db(&state, move |conn| {
+        db::projects::preview_auto_archive_completed(conn, retention_days)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn archive_expired_completed_projects(
+    state: tauri::State<'_, AppState>,
+    retention_days: i64,
+) -> Result<CompletedArchiveResultDto, ApiError> {
+    call_db(&state, move |conn| {
+        db::projects::archive_expired_completed_projects(conn, retention_days)
+    })
+    .await
+}
+
+#[tauri::command]
 async fn get_reminder(
     state: tauri::State<'_, AppState>,
     reminder_id: String,
@@ -368,6 +430,62 @@ async fn get_month_calendar(
 }
 
 #[tauri::command]
+async fn get_daily_plan(
+    state: tauri::State<'_, AppState>,
+    date: Option<String>,
+) -> Result<DailyPlanDto, ApiError> {
+    call_db(&state, move |conn| db::plans::get_daily_plan(conn, date)).await
+}
+
+#[tauri::command]
+async fn add_projects_to_plan(
+    state: tauri::State<'_, AppState>,
+    date: Option<String>,
+    project_ids: Vec<String>,
+) -> Result<DailyPlanDto, ApiError> {
+    call_db(&state, move |conn| {
+        db::plans::add_projects_to_plan(conn, date, project_ids)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn remove_project_from_plan(
+    state: tauri::State<'_, AppState>,
+    date: Option<String>,
+    project_id: String,
+) -> Result<DailyPlanDto, ApiError> {
+    call_db(&state, move |conn| {
+        db::plans::remove_project_from_plan(conn, date, &project_id)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn reorder_daily_plan(
+    state: tauri::State<'_, AppState>,
+    date: Option<String>,
+    project_ids: Vec<String>,
+) -> Result<DailyPlanDto, ApiError> {
+    call_db(&state, move |conn| {
+        db::plans::reorder_daily_plan(conn, date, project_ids)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn carry_over_daily_plan(
+    state: tauri::State<'_, AppState>,
+    from_date: String,
+    to_date: Option<String>,
+) -> Result<CarryOverResultDto, ApiError> {
+    call_db(&state, move |conn| {
+        db::plans::carry_over_daily_plan(conn, &from_date, to_date)
+    })
+    .await
+}
+
+#[tauri::command]
 async fn preview_project_trash(
     state: tauri::State<'_, AppState>,
     project_id: String,
@@ -439,7 +557,29 @@ async fn empty_trash(
 }
 
 #[tauri::command]
-async fn get_app_settings(state: tauri::State<'_, AppState>) -> Result<ThemeSettings, ApiError> {
+async fn preview_expired_trash(
+    state: tauri::State<'_, AppState>,
+    retention_days: i64,
+) -> Result<TrashPurgePreviewDto, ApiError> {
+    call_db(&state, move |conn| {
+        db::trash::preview_expired_trash(conn, retention_days)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn purge_expired_trash(
+    state: tauri::State<'_, AppState>,
+    retention_days: i64,
+) -> Result<TrashPurgeResultDto, ApiError> {
+    call_db(&state, move |conn| {
+        db::trash::purge_expired_trash(conn, retention_days)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn get_app_settings(state: tauri::State<'_, AppState>) -> Result<AppSettings, ApiError> {
     call_db(&state, |conn| db::settings::get_app_settings(conn)).await
 }
 
@@ -447,9 +587,126 @@ async fn get_app_settings(state: tauri::State<'_, AppState>) -> Result<ThemeSett
 async fn set_theme_mode(
     state: tauri::State<'_, AppState>,
     mode: String,
-) -> Result<ThemeSettings, ApiError> {
+) -> Result<AppSettings, ApiError> {
     call_db(&state, move |conn| {
         db::settings::set_theme_mode(conn, &mode)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn update_app_settings(
+    state: tauri::State<'_, AppState>,
+    patch: AppSettingsPatch,
+) -> Result<AppSettings, ApiError> {
+    call_db(&state, move |conn| {
+        db::settings::update_app_settings(conn, patch)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn reset_app_settings(state: tauri::State<'_, AppState>) -> Result<AppSettings, ApiError> {
+    call_db(&state, |conn| db::settings::reset_app_settings(conn)).await
+}
+
+#[tauri::command]
+async fn get_storage_info(state: tauri::State<'_, AppState>) -> Result<StorageInfoDto, ApiError> {
+    let db_path = state.db_path.clone();
+    call_db(&state, move |conn| {
+        db::backup::get_storage_info(conn, db_path.as_deref())
+    })
+    .await
+}
+
+#[tauri::command]
+fn open_data_folder(
+    state: tauri::State<'_, AppState>,
+    subfolder: Option<String>,
+) -> Result<(), ApiError> {
+    let db_path = state
+        .db_path
+        .as_ref()
+        .ok_or_else(|| ApiError::new(ErrorCode::DbError, "Database path is unavailable"))?;
+    let mut target = db_path
+        .parent()
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("."));
+    if let Some(sub) = subfolder.as_deref() {
+        if sub == "backups" {
+            target = target.join("backups");
+            let _ = std::fs::create_dir_all(&target);
+        } else if !sub.is_empty() {
+            return Err(ApiError::new(
+                ErrorCode::InvalidInput,
+                "Unsupported data subfolder",
+            ));
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    let mut command = {
+        let mut cmd = Command::new("xdg-open");
+        cmd.arg(&target);
+        cmd
+    };
+    #[cfg(target_os = "macos")]
+    let mut command = {
+        let mut cmd = Command::new("open");
+        cmd.arg(&target);
+        cmd
+    };
+    #[cfg(target_os = "windows")]
+    let mut command = {
+        let mut cmd = Command::new("explorer");
+        cmd.arg(&target);
+        cmd
+    };
+
+    command.spawn().map_err(|error| {
+        ApiError::new(
+            ErrorCode::DbError,
+            format!("Unable to open data folder: {error}"),
+        )
+    })?;
+    Ok(())
+}
+
+#[tauri::command]
+async fn create_sqlite_backup(
+    state: tauri::State<'_, AppState>,
+) -> Result<SqliteBackupResultDto, ApiError> {
+    let db_path = state
+        .db_path
+        .clone()
+        .ok_or_else(|| ApiError::new(ErrorCode::DbError, "Database path is unavailable"))?;
+    call_db(&state, move |conn| {
+        db::backup::create_sqlite_backup(conn, &db_path, "branchtrace-backup")
+    })
+    .await
+}
+
+#[tauri::command]
+async fn export_json_backup(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+) -> Result<BackupSnapshotDto, ApiError> {
+    let version = app.package_info().version.to_string();
+    call_db(&state, move |conn| {
+        db::backup::export_json_backup(conn, &version)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn import_json_backup(
+    state: tauri::State<'_, AppState>,
+    snapshot: BackupSnapshotDto,
+) -> Result<ImportBackupResultDto, ApiError> {
+    let db_path = state.db_path.clone();
+    call_db(&state, move |conn| {
+        db::backup::import_json_backup(conn, db_path.as_deref(), snapshot)
     })
     .await
 }
@@ -497,8 +754,8 @@ fn resolve_db_path_from(
     Ok(default_dir()?.join("branchtrace.sqlite3"))
 }
 
-fn initialize_db(app: &tauri::App) -> Result<DbHandle, ApiError> {
-    let db_path = resolve_db_path_from(std::env::var_os(DB_PATH_ENV), || {
+fn initialize_db(app: &tauri::App) -> (Option<PathBuf>, Result<DbHandle, ApiError>) {
+    let db_path = match resolve_db_path_from(std::env::var_os(DB_PATH_ENV), || {
         app.path().app_data_dir().map_err(|error| {
             startup_error(
                 ApiError::new(
@@ -508,19 +765,41 @@ fn initialize_db(app: &tauri::App) -> Result<DbHandle, ApiError> {
                 None,
             )
         })
-    })?;
+    }) {
+        Ok(path) => path,
+        Err(error) => return (None, Err(error)),
+    };
     if let Some(parent) = db_path.parent().filter(|dir| !dir.as_os_str().is_empty()) {
         if let Err(error) = std::fs::create_dir_all(parent) {
-            return Err(startup_error(
-                ApiError::new(
-                    ErrorCode::DbError,
-                    format!("Unable to create database directory: {error}"),
-                ),
-                Some(&db_path),
-            ));
+            return (
+                Some(db_path.clone()),
+                Err(startup_error(
+                    ApiError::new(
+                        ErrorCode::DbError,
+                        format!("Unable to create database directory: {error}"),
+                    ),
+                    Some(&db_path),
+                )),
+            );
         }
     }
-    DbHandle::start(db_path.clone()).map_err(|error| startup_error(error, Some(&db_path)))
+    let handle =
+        DbHandle::start(db_path.clone()).map_err(|error| startup_error(error, Some(&db_path)));
+    if let Ok(ref db) = handle {
+        let _ = db.enqueue(|conn| {
+            if let Ok(archive_days) = db::settings::get_completed_project_auto_archive_days(conn) {
+                if archive_days > 0 {
+                    let _ = db::projects::archive_expired_completed_projects(conn, archive_days);
+                }
+            }
+            if let Ok(retention_days) = db::settings::get_trash_auto_clean_days(conn) {
+                if retention_days > 0 {
+                    let _ = db::trash::purge_expired_trash(conn, retention_days);
+                }
+            }
+        });
+    }
+    (Some(db_path), handle)
 }
 
 #[cfg(test)]
@@ -564,9 +843,10 @@ pub fn run() {
 
     let app = builder
         .setup(|app| {
-            let db = initialize_db(app);
+            let (db_path, db) = initialize_db(app);
             app.manage(AppState {
                 db,
+                db_path,
                 closing: AtomicBool::new(false),
             });
             Ok(())
@@ -607,6 +887,10 @@ pub fn run() {
             cancel_project,
             restore_project,
             update_project_terminal_date,
+            archive_project,
+            unarchive_project,
+            preview_auto_archive_completed,
+            archive_expired_completed_projects,
             get_reminder,
             create_reminder,
             rename_reminder,
@@ -619,6 +903,11 @@ pub fn run() {
             get_daily_week,
             get_daily_range,
             get_month_calendar,
+            get_daily_plan,
+            add_projects_to_plan,
+            remove_project_from_plan,
+            reorder_daily_plan,
+            carry_over_daily_plan,
             preview_project_trash,
             trash_project,
             trash_reminder,
@@ -626,8 +915,17 @@ pub fn run() {
             restore_trash_entry,
             permanently_delete_trash_entry,
             empty_trash,
+            preview_expired_trash,
+            purge_expired_trash,
             get_app_settings,
             set_theme_mode,
+            update_app_settings,
+            reset_app_settings,
+            get_storage_info,
+            open_data_folder,
+            create_sqlite_backup,
+            export_json_backup,
+            import_json_backup,
             relaunch_app
         ])
         .build(tauri::generate_context!())

@@ -4,11 +4,14 @@ import { useQuery } from '@tanstack/react-query'
 import { api } from '../api'
 import { ActivityTimeline } from '../components/ActivityTimeline'
 import {
+  ArchiveIcon,
+  ArchiveRestoreIcon,
   CheckIcon,
   ChevronRightIcon,
   CloseIcon,
   CornerDownRightIcon,
   GripIcon,
+  ListChecksIcon,
   PlusIcon,
 } from '../components/icons'
 import { MoveProjectDialog } from '../components/MoveProjectDialog'
@@ -16,12 +19,13 @@ import { ActionMenu, Badge, ConfirmDialog, FormDialog, isEditableElement, LoadEr
 import type { ActionRunner } from '../components/ui'
 import { STATUS_TEXT } from '../constants'
 import type { DropPosition } from '../constants'
-import { getProjectInactiveDays } from '../project-filters'
+import { canArchiveProject, getProjectInactiveDays } from '../project-filters'
 import { MAX_TREE_INDENT, TREE_INDENT, TREE_TOGGLE_WIDTH } from '../project-tree'
 import type { ProjectTreeRow } from '../project-tree'
-import { EXPAND_KEYS, PROJECT_KEYS, TRASH_KEYS } from '../query-keys'
-import type { ISODate, ProjectDto } from '../types'
-import { formatMonthDay } from '../ui-format'
+import { EXPAND_KEYS, PLAN_KEYS, PROJECT_KEYS, TRASH_KEYS } from '../query-keys'
+import { useAppSettingsContext } from '../SettingsContext'
+import type { ActivityTimelineDays, ISODate, ProjectDto } from '../types'
+import { formatMonthDay, formatTrashTimestamp } from '../ui-format'
 
 const HALF_TOGGLE = TREE_TOGGLE_WIDTH / 2
 
@@ -134,6 +138,7 @@ export function ProjectRow({
   isFiltered,
   showInactiveHint,
   inactiveThresholdDays,
+  activityTimelineDays,
   progressDatesByProject,
   dragState,
   dropPosition,
@@ -162,6 +167,7 @@ export function ProjectRow({
   isFiltered: boolean
   showInactiveHint: boolean
   inactiveThresholdDays: number
+  activityTimelineDays: ActivityTimelineDays
   progressDatesByProject: ReadonlyMap<string, ReadonlySet<ISODate>>
   dragState: DragProjectState | null
   dropPosition: DropPosition | null
@@ -178,6 +184,7 @@ export function ProjectRow({
   onReorder: (parentId: string | null, fromId: string, targetId: string, position: DropPosition) => Promise<void>
   onTreeKeyDown: (event: KeyboardEvent<HTMLElement>, row: ProjectTreeRow, visuallyExpanded: boolean) => void
 }) {
+  const { settings } = useAppSettingsContext()
   const { project, depth, hasChildren, isLastSibling, continuationDepths } = row
   const indent = Math.min(depth, MAX_TREE_INDENT)
   const [dialog, setDialog] = useState<ProjectDialog | null>(null)
@@ -200,10 +207,16 @@ export function ProjectRow({
   const closeContext = useCallback(() => setContextAnchor(null), [])
   const terminalDate = project.completedDate ?? project.canceledDate ?? ''
   const isTerminal = project.status !== 'active'
+  const isArchived = Boolean(project.archivedAt)
+  const canArchive = canArchiveProject(project, projects)
+  const archivedTimeLabel = project.archivedAt
+    ? formatTrashTimestamp(project.archivedAt, settings.dateFormat, settings.timeZone)
+    : null
 
   const rowPrefix = `project:${project.id}:`
   const rowBusy = pendingKey?.startsWith(rowPrefix) ?? false
   const progressPending = pendingKey === `${rowPrefix}progress` || pendingKey === `${rowPrefix}status`
+  const planPending = pendingKey === `${rowPrefix}plan` || pendingKey === `${rowPrefix}status`
   const expandPending = pendingKey === `${rowPrefix}expand` || pendingKey === 'project:expand-all'
   const renamePending = pendingKey === `${rowPrefix}rename`
 
@@ -268,7 +281,6 @@ export function ProjectRow({
       () => api.setProjectProgress(project.id, undefined, nextPresent, project.version),
       (updated) => ({
         message: nextPresent ? 'Progress logged' : 'Today\'s progress removed',
-        durationMs: 4500,
         action: {
           label: 'Undo',
           onClick: () => void onAction(
@@ -282,8 +294,42 @@ export function ProjectRow({
     )
   }
 
+  const toggleTodayPlan = () => {
+    const nextPlanned = !project.plannedToday
+    void onAction(
+      () => nextPlanned
+        ? api.addProjectsToPlan(undefined, [project.id])
+        : api.removeProjectFromPlan(undefined, project.id),
+      (plan) => ({
+        message: nextPlanned ? 'Added to Today\'s plan' : 'Removed from Today\'s plan',
+        action: project.status === 'active' ? {
+          label: 'Undo',
+          onClick: () => void onAction(
+            () => nextPlanned
+              ? api.removeProjectFromPlan(plan.date, project.id)
+              : api.addProjectsToPlan(plan.date, [project.id]),
+            nextPlanned ? 'Removed from Today\'s plan' : 'Restored to Today\'s plan',
+            { key: 'undo', invalidate: PLAN_KEYS },
+          ),
+        } : undefined,
+      }),
+      { key: `${rowPrefix}plan`, invalidate: PLAN_KEYS },
+    )
+  }
+
   const menuItems = [
     { label: 'View Activity & Details', onSelect: () => onOpenDetail(project.id) },
+    ...(project.plannedToday
+      ? [{
+        label: 'Remove from Today\'s Plan',
+        onSelect: toggleTodayPlan,
+      }]
+      : project.status === 'active'
+        ? [{
+          label: 'Plan for Today',
+          onSelect: toggleTodayPlan,
+        }]
+        : []),
     ...(project.status === 'active'
       ? [
         {
@@ -293,7 +339,6 @@ export function ProjectRow({
             () => api.completeProject(project.id, project.version),
             (updated) => ({
               message: 'Project completed',
-              durationMs: 5000,
               action: {
                 label: 'Undo',
                 onClick: () => void onAction(() => api.restoreProject(updated.id, updated.version), 'Completion undone', { key: 'undo', invalidate: PROJECT_KEYS }),
@@ -308,7 +353,6 @@ export function ProjectRow({
             () => api.cancelProject(project.id, project.version),
             (updated) => ({
               message: 'Project canceled',
-              durationMs: 5000,
               action: {
                 label: 'Undo',
                 onClick: () => void onAction(() => api.restoreProject(updated.id, updated.version), 'Cancellation undone', { key: 'undo', invalidate: PROJECT_KEYS }),
@@ -319,13 +363,48 @@ export function ProjectRow({
         },
       ]
       : [
-        { label: 'Restore to Active', separator: true, onSelect: () => void onAction(() => api.restoreProject(project.id, project.version), 'Project restored', { key: `${rowPrefix}status`, invalidate: PROJECT_KEYS }) },
+        ...(isArchived
+          ? [{
+            label: 'Unarchive',
+            separator: true,
+            onSelect: () => void onAction(
+              () => api.unarchiveProject(project.id, project.version),
+              'Project unarchived',
+              { key: `${rowPrefix}archive`, invalidate: PROJECT_KEYS },
+            ),
+          }]
+          : canArchive
+            ? [{
+              label: 'Archive Project',
+              separator: true,
+              onSelect: () => void onAction(
+                () => api.archiveProject(project.id, project.version),
+                (updated) => ({
+                  message: 'Project archived',
+                  action: {
+                    label: 'Undo',
+                    onClick: () => void onAction(
+                      () => api.unarchiveProject(updated.id, updated.version),
+                      'Archive undone',
+                      { key: 'undo', invalidate: PROJECT_KEYS },
+                    ),
+                  },
+                }),
+                { key: `${rowPrefix}archive`, invalidate: PROJECT_KEYS },
+              ),
+            }]
+            : []),
+        {
+          label: 'Restore to Active',
+          separator: !isArchived && !canArchive,
+          onSelect: () => void onAction(() => api.restoreProject(project.id, project.version), 'Project restored', { key: `${rowPrefix}status`, invalidate: PROJECT_KEYS }),
+        },
         { label: 'Edit End Date', onSelect: () => setDialog('terminal') },
       ]),
-    { label: 'Add Child Project', separator: true, onSelect: () => onStartAddChild(project.id) },
-    { label: 'Rename', onSelect: startRename },
+    ...(!isArchived ? [{ label: 'Add Child Project', separator: true, onSelect: () => onStartAddChild(project.id) }] : []),
+    { label: 'Rename', separator: isArchived, onSelect: startRename },
     { label: 'Progress Calendar', onSelect: () => onOpenCalendar(project.id) },
-    { label: 'Move Project…', onSelect: () => setDialog('move') },
+    ...(!isArchived ? [{ label: 'Move Project…', onSelect: () => setDialog('move') }] : []),
     { label: 'Move to Trash', separator: true, danger: true, onSelect: () => setDialog('trash') },
   ]
 
@@ -338,7 +417,7 @@ export function ProjectRow({
     data-project-id={project.id}
   >
     <div
-      className={`project-row ${project.status} ${depth === 0 ? 'project-root' : ''} ${isSelected ? 'is-selected' : ''} ${isLocated ? 'is-located' : ''} ${isAncestorContext ? 'is-ancestor-context' : ''} ${isDragging ? 'is-dragging' : ''} ${rowBusy ? 'is-pending' : ''}`}
+      className={`project-row ${project.status} ${isArchived ? 'is-archived' : ''} ${depth === 0 ? 'project-root' : ''} ${isSelected ? 'is-selected' : ''} ${isLocated ? 'is-located' : ''} ${isAncestorContext ? 'is-ancestor-context' : ''} ${isDragging ? 'is-dragging' : ''} ${rowBusy ? 'is-pending' : ''}`}
       onKeyDown={(event) => {
         if (editingTitle || isEditableElement(event.target)) return
         if (event.key === 'F2') {
@@ -451,18 +530,39 @@ export function ProjectRow({
       <div className="project-tail">
         <div className="project-meta-slot">
           {depth > MAX_TREE_INDENT && <span className="depth-label">L{depth + 1}</span>}
+          {isArchived && <Badge tone="neutral" className="archived-badge" title={archivedTimeLabel ? `Archived on ${archivedTimeLabel}` : 'Archived'}>
+            <ArchiveIcon size={10} /><span>Archived</span>
+          </Badge>}
           {isTerminal && terminalDate && <span className={`terminal-date-badge ${project.status}`} title={`${STATUS_TEXT[project.status]} on ${terminalDate}`}>
-            {STATUS_TEXT[project.status]} {formatMonthDay(terminalDate)}
+            {STATUS_TEXT[project.status]} {formatMonthDay(terminalDate, settings.dateFormat)}
           </span>}
         </div>
 
         <ActivityTimeline
           project={project}
           today={today}
+          windowDays={activityTimelineDays}
           progressDatesByProject={progressDatesByProject}
           disabled={rowBusy}
           onOpenCalendar={() => onOpenCalendar(project.id)}
         />
+
+        <div className="plan-slot">
+          {!isTerminal ? <button
+            type="button"
+            className={`plan-button ${project.plannedToday ? 'checked' : ''}`}
+            disabled={planPending}
+            aria-busy={planPending}
+            aria-pressed={project.plannedToday}
+            onClick={toggleTodayPlan}
+            title={project.plannedToday ? 'Planned for today · Click to remove from today\'s plan' : 'Add to today\'s plan'}
+          >
+            <ListChecksIcon size={12} strokeWidth={project.plannedToday ? 2.1 : 1.9} />
+            <span>{project.plannedToday ? 'Planned Today' : 'Plan Today'}</span>
+          </button> : project.plannedToday ? <Badge tone="primary" title="In Today's daily plan">
+            <ListChecksIcon size={10} strokeWidth={2.2} /><span>Planned</span>
+          </Badge> : null}
+        </div>
 
         <div className="progress-slot">
           {!isTerminal ? <button
@@ -477,20 +577,32 @@ export function ProjectRow({
             {project.progressedToday
               ? <><CheckIcon size={12} strokeWidth={2.4} /><span>Logged Today</span></>
               : <><PlusIcon size={12} strokeWidth={2.2} /><span>Log Today</span></>}
+          </button> : isArchived ? <button
+            type="button"
+            className="secondary-button btn-sm unarchive-quick-btn"
+            disabled={rowBusy}
+            onClick={() => void onAction(
+              () => api.unarchiveProject(project.id, project.version),
+              'Project unarchived',
+              { key: `${rowPrefix}archive`, invalidate: PROJECT_KEYS },
+            )}
+            title="Restore to active Projects tree"
+          >
+            <ArchiveRestoreIcon size={12} /><span>Unarchive</span>
           </button> : project.progressedToday ? <Badge tone="progress" title="Progress logged today">
             <CheckIcon size={10} strokeWidth={2.4} /><span>Logged</span>
           </Badge> : null}
         </div>
 
         <div className="row-quick-actions">
-          <button
+          {!isArchived && <button
             type="button"
             className="icon-button add-child-button"
             disabled={rowBusy}
             aria-label={`Add child project under ${project.title}`}
             title="Add child project"
             onClick={() => onStartAddChild(project.id)}
-          ><PlusIcon size={15} /></button>
+          ><PlusIcon size={15} /></button>}
           <ActionMenu label={`More actions for ${project.title}`} items={menuItems} disabled={rowBusy} contextAnchor={contextAnchor} onContextClose={closeContext} />
         </div>
       </div>

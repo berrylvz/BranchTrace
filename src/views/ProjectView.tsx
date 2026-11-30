@@ -2,13 +2,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { KeyboardEvent } from 'react'
 import { useQueries } from '@tanstack/react-query'
 import { api } from '../api'
-import { ACTIVITY_TIMELINE_DAYS } from '../components/ActivityTimeline'
-import { CloseIcon, CollapseAllIcon, ExpandAllIcon, PlusIcon, SearchIcon } from '../components/icons'
+import { ArchiveIcon, CloseIcon, CollapseAllIcon, ExpandAllIcon, PlusIcon, SearchIcon } from '../components/icons'
 import { EmptyState } from '../components/ui'
 import type { ActionRunner } from '../components/ui'
 import type { DropPosition } from '../constants'
-import { loadInactiveThresholdDays, saveInactiveThresholdDays } from '../preferences'
-import type { InactiveThresholdDays } from '../preferences'
 import {
   buildProgressDatesMapFromWeeks,
   collectAncestorIds,
@@ -18,7 +15,8 @@ import type { ProjectFilter } from '../project-filters'
 import { buildProjectDisplayItems, computeReorderedIds, createProjectTree, MAX_TREE_INDENT, TREE_INDENT } from '../project-tree'
 import type { ProjectTreeRow } from '../project-tree'
 import { EXPAND_KEYS, PROJECT_KEYS } from '../query-keys'
-import type { ISODate, ProjectDto } from '../types'
+import { useAppSettingsContext } from '../SettingsContext'
+import type { InactiveThresholdDays, ISODate, ProjectDto } from '../types'
 import { getRecentWeekStarts } from '../ui-format'
 import { InlineChildRow, ProjectRow } from './ProjectRow'
 import type { DragProjectState } from './ProjectRow'
@@ -28,6 +26,7 @@ const FILTER_OPTIONS: readonly { value: ProjectFilter; label: string }[] = [
   { value: 'active', label: 'Active' },
   { value: 'completed', label: 'Completed' },
   { value: 'canceled', label: 'Canceled' },
+  { value: 'planned-today', label: 'Planned Today' },
   { value: 'logged-today', label: 'Logged Today' },
   { value: 'not-logged-today', label: 'Not Logged Today' },
   { value: 'inactive', label: 'Inactive' },
@@ -62,15 +61,24 @@ export function ProjectView({
   onOpenDetail: (id: string) => void
   onOpenCalendar: (id: string) => void
 }) {
+  const { settings, updateSettings } = useAppSettingsContext()
   const [newTitle, setNewTitle] = useState('')
   const [searchQuery, setSearchQuery] = useState('')
-  const [filter, setFilter] = useState<ProjectFilter>('all')
-  const [inactiveDays, setInactiveDays] = useState<InactiveThresholdDays>(() => loadInactiveThresholdDays())
+  const [filter, setFilter] = useState<ProjectFilter>(() => settings.defaultProjectFilter)
+  const filterTouchedRef = useRef(false)
+  const inactiveDays = settings.inactiveThresholdDays
+  const timelineWindowDays = settings.activityTimelineDays
   const [addingChildParentId, setAddingChildParentId] = useState<string | null>(null)
   const [locatedProjectId, setLocatedProjectId] = useState<string | null>(null)
   const [locatedExpandedIds, setLocatedExpandedIds] = useState<Set<string>>(() => new Set())
   const [dragState, setDragState] = useState<DragProjectState | null>(null)
   const [dropTarget, setDropTarget] = useState<{ id: string; position: DropPosition } | null>(null)
+
+  useEffect(() => {
+    if (!filterTouchedRef.current) {
+      setFilter(settings.defaultProjectFilter)
+    }
+  }, [settings.defaultProjectFilter])
 
   const createInputRef = useRef<HTMLInputElement>(null)
   const searchInputRef = useRef<HTMLInputElement>(null)
@@ -102,9 +110,11 @@ export function ProjectView({
   useEffect(() => {
     if (!locateTarget) return
     const targetId = locateTarget.projectId
-    if (!projects.some((item) => item.id === targetId)) return
+    const targetProject = projects.find((item) => item.id === targetId)
+    if (!targetProject) return
     setSearchQuery('')
-    setFilter('all')
+    filterTouchedRef.current = true
+    setFilter(targetProject.archivedAt ? 'archived' : 'all')
     const ancestors = collectAncestorIds(projects, targetId)
     setLocatedExpandedIds(new Set(ancestors))
     setLocatedProjectId(targetId)
@@ -120,7 +130,7 @@ export function ProjectView({
     }
   }, [locateTarget, projects])
 
-  const recentWeekStarts = useMemo(() => getRecentWeekStarts(today, ACTIVITY_TIMELINE_DAYS), [today])
+  const recentWeekStarts = useMemo(() => getRecentWeekStarts(today, timelineWindowDays), [today, timelineWindowDays])
   const weekQueries = useQueries({
     queries: recentWeekStarts.map((ws) => ({
       queryKey: ['dailyWeek', ws],
@@ -154,7 +164,7 @@ export function ProjectView({
     [rows, addingChildParentId, tempExpandedIds],
   )
 
-  const treeMinWidth = 360 + rows.reduce(
+  const treeMinWidth = 480 + rows.reduce(
     (width, row) => Math.max(width, Math.min(row.depth, MAX_TREE_INDENT) * TREE_INDENT + (row.depth > MAX_TREE_INDENT ? 48 : 0)),
     0,
   )
@@ -163,6 +173,7 @@ export function ProjectView({
   const bulkExpanding = pendingKey === 'project:expand-all'
 
   const clearFilters = useCallback(() => {
+    filterTouchedRef.current = true
     setSearchQuery('')
     setFilter('all')
   }, [])
@@ -265,20 +276,27 @@ export function ProjectView({
   }, [])
 
   const handleInactiveDaysChange = (next: InactiveThresholdDays) => {
-    setInactiveDays(next)
-    saveInactiveThresholdDays(next)
+    void updateSettings({ inactiveThresholdDays: next }, { key: 'settings:inactive-days', keepNotice: true })
   }
 
-  const countText = filtered.isFiltered
-    ? `${filtered.directMatchCount} / ${projects.length}`
-    : String(projects.length)
+  const countText = filter === 'archived'
+    ? (searchQuery.trim() ? `${filtered.directMatchCount} / ${filtered.archivedCount}` : String(filtered.archivedCount))
+    : filtered.isFiltered
+      ? `${filtered.directMatchCount} / ${filtered.nonArchivedCount}`
+      : String(filtered.nonArchivedCount)
+
+  const countTitle = filter === 'archived'
+    ? `${filtered.directMatchCount} archived ${filtered.directMatchCount === 1 ? 'project' : 'projects'}`
+    : filtered.isFiltered
+      ? `${filtered.directMatchCount} matching projects out of ${filtered.nonArchivedCount}`
+      : `${filtered.nonArchivedCount} visible projects${filtered.archivedCount > 0 ? ` (${filtered.archivedCount} archived)` : ''}`
 
   return <section className="view-stack" aria-label="Projects">
     <div className="page-toolbar">
       <div className="projects-toolbar-left">
         <div className="page-title">
           <h1>Projects</h1>
-          <span className="count-label" title={filtered.isFiltered ? `${filtered.directMatchCount} matching projects out of ${projects.length}` : `${projects.length} total projects`}>{countText}</span>
+          <span className="count-label" title={countTitle}>{countText}</span>
         </div>
         <div className="tree-controls" role="group" aria-label="Tree expansion controls">
           <button
@@ -351,7 +369,7 @@ export function ProjectView({
           type="button"
           className={`filter-chip ${filter === option.value ? 'active' : ''}`}
           aria-pressed={filter === option.value}
-          onClick={() => setFilter(option.value)}
+          onClick={() => { filterTouchedRef.current = true; setFilter(option.value) }}
         >{option.label}</button>)}
         {filter === 'inactive' && <select
           className="inactive-threshold-select"
@@ -363,18 +381,52 @@ export function ProjectView({
           <option value={14}>No activity in 14d</option>
           <option value={30}>No activity in 30d</option>
         </select>}
+        <span className="filter-chip-divider" aria-hidden="true" />
+        <button
+          type="button"
+          className={`filter-chip filter-chip-archived ${filter === 'archived' ? 'active' : ''}`}
+          aria-pressed={filter === 'archived'}
+          onClick={() => { filterTouchedRef.current = true; setFilter(filter === 'archived' ? 'all' : 'archived') }}
+          title="View archived completed projects"
+        >
+          <ArchiveIcon size={12} />
+          <span>Archived</span>
+          {filtered.archivedCount > 0 && <span className="filter-chip-count tabular-nums">{filtered.archivedCount}</span>}
+        </button>
       </div>
       {filtered.isFiltered && <button type="button" className="ghost-button btn-sm" onClick={clearFilters}>Clear Filters</button>}
     </div>
+
+    {filtered.archivedMatchCount > 0 && <div className="archived-search-hint" role="status">
+      <ArchiveIcon size={13} />
+      <span>
+        {filtered.archivedMatchCount} archived {filtered.archivedMatchCount === 1 ? 'project' : 'projects'} also {filtered.archivedMatchCount === 1 ? 'matches' : 'match'} "{searchQuery.trim()}".
+      </span>
+      <button
+        type="button"
+        className="text-button"
+        onClick={() => { filterTouchedRef.current = true; setFilter('archived') }}
+      >View Archived</button>
+    </div>}
 
     <div className={`project-list card ${dragState ? 'is-reordering' : ''}`} aria-busy={loading}>
       {loading ? <div className="loading-state">Loading projects…</div> : projects.length === 0 ? <EmptyState
         title="No projects yet."
         description="Create your first project and start tracking progress."
+      /> : !filtered.isFiltered && filtered.nonArchivedCount === 0 && filtered.archivedCount > 0 ? <EmptyState
+        title="All projects are archived."
+        description="Your completed projects are safely stored in Archived with full Calendar history."
+        action={<button type="button" className="secondary-button btn-sm" onClick={() => { filterTouchedRef.current = true; setFilter('archived') }}>View Archived ({filtered.archivedCount})</button>}
       /> : displayItems.length === 0 ? <EmptyState
-        title="No matching projects."
-        description="Try a different search or clear your filters."
-        action={<button type="button" className="secondary-button btn-sm" onClick={clearFilters}>Clear Filters</button>}
+        title={filter === 'archived' ? (searchQuery.trim() ? 'No matching archived projects.' : 'No archived projects.') : 'No matching projects.'}
+        description={filter === 'archived'
+          ? (searchQuery.trim()
+            ? 'Try a different search or clear your filters.'
+            : settings.completedProjectAutoArchiveDays > 0
+              ? `Completed projects older than ${settings.completedProjectAutoArchiveDays} days are archived automatically while keeping their Calendar history.`
+              : 'Completed projects you archive will appear here while keeping their Calendar history.')
+          : 'Try a different search or clear your filters.'}
+        action={<button type="button" className="secondary-button btn-sm" onClick={clearFilters}>{filter === 'archived' && !searchQuery.trim() ? 'Back to All Projects' : 'Clear Filters'}</button>}
       /> : <div ref={treeRef} className="project-tree" role="tree" aria-label="Project tree" style={{ minWidth: `${treeMinWidth}px` }}>
         {displayItems.map((item) => item.kind === 'project'
           ? <ProjectRow
@@ -391,6 +443,7 @@ export function ProjectView({
             isFiltered={filtered.isFiltered}
             showInactiveHint={filter === 'inactive'}
             inactiveThresholdDays={inactiveDays}
+            activityTimelineDays={timelineWindowDays}
             progressDatesByProject={progressDatesByProject}
             dragState={dragState}
             dropPosition={dropTarget?.id === item.row.project.id ? dropTarget.position : null}

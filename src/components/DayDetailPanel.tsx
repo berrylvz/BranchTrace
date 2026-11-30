@@ -6,6 +6,7 @@ import { STATUS_TEXT } from '../constants'
 import type { DropPosition } from '../constants'
 import { computeReorderedIds } from '../project-tree'
 import { REMINDER_KEYS, TRASH_KEYS } from '../query-keys'
+import { useAppSettingsContext } from '../SettingsContext'
 import type { DailyDayDto, ISODate, MonthDayDto, ReminderDailyItem } from '../types'
 import {
   describeReminderCompletionTiming,
@@ -69,6 +70,8 @@ export function MonthReminderRow({
   onReorder?: (fromId: string, targetId: string, position: DropPosition) => Promise<void>
   onAction: ActionRunner
 }) {
+  const { settings } = useAppSettingsContext()
+  const dateFormat = settings.dateFormat
   const { reminder } = item
   const [dialog, setDialog] = useState<ReminderDialog | null>(null)
   const [editingTitle, setEditingTitle] = useState(false)
@@ -153,29 +156,29 @@ export function MonthReminderRow({
     if (overdue) return null
     if (reminder.status === 'canceled') {
       return {
-        text: reminder.canceledDate ? `Canceled ${formatMonthDay(reminder.canceledDate)}` : 'Canceled',
-        title: reminder.canceledDate ? `Canceled on ${formatFullDate(reminder.canceledDate)}` : 'Canceled',
+        text: reminder.canceledDate ? `Canceled ${formatMonthDay(reminder.canceledDate, dateFormat)}` : 'Canceled',
+        title: reminder.canceledDate ? `Canceled on ${formatFullDate(reminder.canceledDate, dateFormat)}` : 'Canceled',
         tone: 'neutral' as const,
       }
     }
     if (!timing) return null
     if (item.displayType === 'completed') {
       return {
-        text: `Planned ${formatMonthDay(reminder.scheduledDate)} · ${timing.label}`,
-        title: `Planned for ${formatFullDate(reminder.scheduledDate)}, completed on ${formatFullDate(reminder.completedDate!)}`,
+        text: `Planned ${formatMonthDay(reminder.scheduledDate, dateFormat)} · ${timing.label}`,
+        title: `Planned for ${formatFullDate(reminder.scheduledDate, dateFormat)}, completed on ${formatFullDate(reminder.completedDate!, dateFormat)}`,
         tone: timing.tone,
       }
     }
     if (item.displayType === 'planned' && !item.isPlannedAndCompletedSameDay && reminder.completedDate) {
       return {
-        text: `Done ${formatMonthDay(reminder.completedDate)} · ${timing.label}`,
-        title: `Planned for ${formatFullDate(reminder.scheduledDate)}, completed on ${formatFullDate(reminder.completedDate)}`,
+        text: `Done ${formatMonthDay(reminder.completedDate, dateFormat)} · ${timing.label}`,
+        title: `Planned for ${formatFullDate(reminder.scheduledDate, dateFormat)}, completed on ${formatFullDate(reminder.completedDate, dateFormat)}`,
         tone: timing.tone,
       }
     }
     return {
       text: timing.label,
-      title: `Completed on ${formatFullDate(reminder.completedDate!)}`,
+      title: `Completed on ${formatFullDate(reminder.completedDate!, dateFormat)}`,
       tone: timing.tone,
     }
   })()
@@ -274,14 +277,14 @@ export function MonthReminderRow({
             {overdue && onJumpToDate && <button
               type="button"
               className="overdue-date-link"
-              title={`Planned for ${formatFullDate(reminder.scheduledDate)} · ${formatOverdueDuration(reminder.scheduledDate, today)} · Open day details`}
+              title={`Planned for ${formatFullDate(reminder.scheduledDate, dateFormat)} · ${formatOverdueDuration(reminder.scheduledDate, today)} · Open day details`}
               onClick={() => onJumpToDate(reminder.scheduledDate)}
-            >{inPanel ? `${formatMonthDay(reminder.scheduledDate)} · ${formatOverdueDuration(reminder.scheduledDate, today)}` : formatMonthDay(reminder.scheduledDate)}</button>}
-            {overdue && !onJumpToDate && <Badge tone="overdue">{formatShortDate(reminder.scheduledDate)} · {formatOverdueDuration(reminder.scheduledDate, today)}</Badge>}
+            >{inPanel ? `${formatMonthDay(reminder.scheduledDate, dateFormat)} · ${formatOverdueDuration(reminder.scheduledDate, today)}` : formatMonthDay(reminder.scheduledDate, dateFormat)}</button>}
+            {overdue && !onJumpToDate && <Badge tone="overdue">{formatShortDate(reminder.scheduledDate, dateFormat)} · {formatOverdueDuration(reminder.scheduledDate, today)}</Badge>}
             {!overdue && dateLink && onJumpToDate && <button
               type="button"
               className="reminder-date-link"
-              title={dateLink.title ?? `Open ${formatFullDate(dateLink.date)}`}
+              title={dateLink.title ?? `Open ${formatFullDate(dateLink.date, dateFormat)}`}
               onClick={() => onJumpToDate(dateLink.date)}
             >{dateLink.label}</button>}
             {!overdue && isOverdueItem && <Badge tone="overdue">{formatOverdueDuration(reminder.scheduledDate, today)}</Badge>}
@@ -336,17 +339,20 @@ export function DayDetailPanel({
   onAction: ActionRunner
   onClose: () => void
 }) {
+  const { settings } = useAppSettingsContext()
+  const dateFormat = settings.dateFormat
   const [newTitle, setNewTitle] = useState('')
   const [createError, setCreateError] = useState<string | null>(null)
   const [dragId, setDragId] = useState<string | null>(null)
   const [dropTarget, setDropTarget] = useState<{ id: string; position: DropPosition } | null>(null)
   const inputRef = useRef<HTMLInputElement>(null)
 
-  const weekStart = useMemo(() => getWeekStart(date), [date])
+  // Daily week API strictly takes Monday-aligned weekStart.
+  const weekStart = useMemo(() => getWeekStart(date, 'monday'), [date])
   const weekQuery = useQuery({
     queryKey: ['dailyWeek', weekStart],
     queryFn: () => api.getDailyWeek(weekStart),
-    enabled: !dailyDay,
+    enabled: !dailyDay && !monthDay,
     staleTime: 15_000,
   })
   const resolvedDailyDay = useMemo(
@@ -419,14 +425,14 @@ export function DayDetailPanel({
     setDropTarget((prev) => prev?.id === id ? null : prev)
   }, [])
 
-  const completedProjects = resolvedDailyDay?.completedProjects ?? []
-  const progressedProjects = resolvedDailyDay?.progressedProjects ?? []
+  const completedProjects = monthDay?.completedProjects ?? resolvedDailyDay?.completedProjects ?? []
+  const progressedProjects = monthDay?.progressedProjects ?? resolvedDailyDay?.progressedProjects ?? []
   const completedCount = monthDay?.completedProjectCount ?? completedProjects.length
   const progressedCount = monthDay?.progressedProjectCount ?? progressedProjects.length
   const loadingDayData = !monthDay && !resolvedDailyDay && weekQuery.isLoading
 
   return <SidePanel
-    title={`${formatWeekdayShort(date)}, ${formatFullDate(date)}`}
+    title={`${formatWeekdayShort(date)}, ${formatFullDate(date, dateFormat)}`}
     badge={isToday ? <Badge tone="primary">Today</Badge> : undefined}
     headerActions={<>
       <button type="button" className="icon-button" onClick={() => onStepDay(-1)} aria-label="Previous day" title="Previous day"><ArrowLeftIcon size={14} /></button>
@@ -469,7 +475,7 @@ export function DayDetailPanel({
             }
           }}
           placeholder="Add reminder for this day…"
-          aria-label={`Add reminder for ${formatFullDate(date)}`}
+          aria-label={`Add reminder for ${formatFullDate(date, dateFormat)}`}
         />
         <button type="submit" className="primary-button btn-sm" disabled={creating || !newTitle.trim()}>
           {creating ? 'Adding…' : 'Add'}
@@ -521,7 +527,7 @@ export function DayDetailPanel({
         <span>Completed Projects</span>
         <span className="count-label">{completedCount}</span>
       </div>
-      {weekQuery.isLoading && !resolvedDailyDay ? <p className="muted">Loading projects…</p> : <div className="day-panel-items">
+      {loadingDayData ? <p className="muted">Loading projects…</p> : <div className="day-panel-items">
         {completedProjects.map((item) => <ProjectDailyRow key={item.projectId} item={item} completed onOpenProjectDetail={onOpenProjectDetail} />)}
       </div>}
     </section>}
@@ -532,7 +538,7 @@ export function DayDetailPanel({
         <span>Project Progress</span>
         <span className="count-label">{progressedCount}</span>
       </div>
-      {weekQuery.isLoading && !resolvedDailyDay ? <p className="muted">Loading progress records…</p> : <div className="day-panel-items">
+      {loadingDayData ? <p className="muted">Loading progress records…</p> : <div className="day-panel-items">
         {progressedProjects.map((item) => <ProjectDailyRow key={item.projectId} item={item} onOpenProjectDetail={onOpenProjectDetail} />)}
       </div>}
     </section>}

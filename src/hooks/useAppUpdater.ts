@@ -20,8 +20,10 @@ export interface AppUpdaterController {
 }
 
 export function useAppUpdater(options?: {
+  autoCheck?: boolean
   onAvailable?: (update: UpdateSummary) => void
 }): AppUpdaterController {
+  const autoCheck = options?.autoCheck ?? true
   const [runtime, setRuntime] = useState<AppRuntimeInfo>(() => getInitialRuntimeInfo())
   const [state, setState] = useState<UpdaterState>({ status: 'idle' })
   const handleRef = useRef<UpdaterHandle | null>(null)
@@ -100,13 +102,13 @@ export function useAppUpdater(options?: {
   }, [releaseHandle, runtime.canAutoUpdate, runtime.isDesktop])
 
   useEffect(() => {
-    if (!runtime.isDesktop || !runtime.canAutoUpdate || autoCheckedRef.current) return
+    if (!autoCheck || !runtime.isDesktop || !runtime.canAutoUpdate || autoCheckedRef.current) return
     autoCheckedRef.current = true
     const timer = window.setTimeout(() => {
       void checkForUpdates({ silent: true })
     }, 4000)
     return () => window.clearTimeout(timer)
-  }, [checkForUpdates, runtime.canAutoUpdate, runtime.isDesktop])
+  }, [autoCheck, checkForUpdates, runtime.canAutoUpdate, runtime.isDesktop])
 
   const installUpdate = useCallback(async () => {
     if (!runtime.isDesktop || !runtime.canAutoUpdate || busyRef.current) return

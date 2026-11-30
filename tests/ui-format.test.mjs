@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
+  formatTimeZoneDisplayLabel,
+  getTimeZoneOffsetLabel,
+  isValidTimeZoneSetting,
+  todayInTimeZone,
+} from '../src/timezones.ts'
+import {
   addDays,
   daysBetween,
   describeReminderCompletionTiming,
@@ -15,6 +21,7 @@ import {
   formatWeekRange,
   getMonthCalendarLayout,
   getRecentWeekStarts,
+  getWeekdays,
   getWeekStart,
   groupProgressDatesByMonth,
   isWeekendDate,
@@ -124,4 +131,57 @@ test('daysBetween, getRecentWeekStarts, completion timing, and overdue duration 
 
   assert.equal(formatOverdueDuration('2026-11-23', '2026-11-24'), '1 day overdue')
   assert.equal(formatOverdueDuration('2026-11-20', '2026-11-24'), '4 days overdue')
+})
+
+test('date format variants (iso and slash) and sunday week start work consistently', () => {
+  assert.equal(formatFullDate('2026-03-07', 'iso'), '2026-03-07')
+  assert.equal(formatFullDate('2026-03-07', 'slash'), '2026/03/07')
+  assert.equal(formatMonthDay('2026-03-07', 'iso'), '03-07')
+  assert.equal(formatMonthDay('2026-03-07', 'slash'), '03/07')
+  assert.equal(formatShortDate('2026-03-07', 'iso'), '03-07')
+  assert.equal(formatShortDate('2026-03-07', 'slash'), '03/07')
+  assert.equal(formatDateRangeLabel('2026-11-01', '2026-11-30', 'iso'), '2026-11-01 – 2026-11-30')
+  assert.equal(formatDateRangeLabel('2026-11-01', '2026-11-30', 'slash'), '2026/11/01 – 2026/11/30')
+
+  const localIso = new Date(2026, 10, 9, 8, 5, 30).toISOString()
+  assert.equal(formatTrashTimestamp(localIso, 'iso'), '2026-11-09 08:05')
+  assert.equal(formatTrashTimestamp(localIso, 'slash'), '2026/11/09 08:05')
+
+  assert.deepEqual(getWeekdays('monday'), ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'])
+  assert.deepEqual(getWeekdays('sunday'), ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'])
+
+  // 2026-11-22 is Sunday; 2026-11-28 is Saturday
+  assert.equal(getWeekStart('2026-11-22', 'sunday'), '2026-11-22')
+  assert.equal(getWeekStart('2026-11-28', 'sunday'), '2026-11-22')
+  assert.equal(getWeekStart('2026-01-01', 'sunday'), '2025-12-28')
+
+  // 2026-12-01 is Tuesday -> 2 leading days for Sunday-start calendar
+  const decSun = getMonthCalendarLayout('2026-12', 'sunday')
+  assert.equal(decSun.leading, 2)
+  assert.equal(decSun.dates.length, 31)
+})
+
+test('timezone helpers validate IANA zones, compute cross-dateline dates, DST offsets, and format timestamps in target timezone', () => {
+  assert.equal(isValidTimeZoneSetting('system'), true)
+  assert.equal(isValidTimeZoneSetting('Asia/Shanghai'), true)
+  assert.equal(isValidTimeZoneSetting('America/Los_Angeles'), true)
+  assert.equal(isValidTimeZoneSetting('UTC'), true)
+  assert.equal(isValidTimeZoneSetting('Invalid/Zone'), false)
+  assert.equal(isValidTimeZoneSetting(''), false)
+
+  const summer = new Date('2026-06-15T22:30:00Z')
+  assert.equal(todayInTimeZone('America/Los_Angeles', summer), '2026-06-15')
+  assert.equal(todayInTimeZone('Asia/Shanghai', summer), '2026-06-16')
+  assert.equal(getTimeZoneOffsetLabel('Asia/Shanghai', summer), 'UTC+8')
+  assert.equal(getTimeZoneOffsetLabel('America/Los_Angeles', summer), 'UTC-7')
+  assert.equal(getTimeZoneOffsetLabel('UTC', summer), 'UTC')
+  assert.equal(formatTimeZoneDisplayLabel('Asia/Shanghai', 'UTC+8'), 'Asia/Shanghai (UTC+8)')
+  assert.equal(formatTimeZoneDisplayLabel('UTC', 'UTC'), 'UTC')
+
+  const winter = new Date('2026-01-15T22:30:00Z')
+  assert.equal(getTimeZoneOffsetLabel('America/Los_Angeles', winter), 'UTC-8')
+
+  assert.equal(formatTrashTimestamp('2026-06-15T22:30:00Z', 'iso', 'Asia/Shanghai'), '2026-06-16 06:30')
+  assert.equal(formatTrashTimestamp('2026-06-15T22:30:00Z', 'en-short', 'America/Los_Angeles'), '2026/06/15 15:30')
+  assert.equal(formatTrashTimestamp('2026-06-15T22:30:00Z', 'iso', 'UTC'), '2026-06-15 22:30')
 })

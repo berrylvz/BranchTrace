@@ -84,9 +84,9 @@ export function TrashIcon(props: IconProps) {
 }
 
 export function SettingsIcon(props: IconProps) {
-  return <Icon {...props}>
-    <circle cx="8" cy="8" r="2.25" />
-    <path d="M8 1.75v1.5M8 12.75v1.5M1.75 8h1.5M12.75 8h1.5M3.58 3.58l1.06 1.06M11.36 11.36l1.06 1.06M12.42 3.58l-1.06 1.06M4.64 11.36l-1.06 1.06" />
+  return <Icon {...props} viewBox="0 0 24 24" strokeWidth={2.2}>
+    <path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z" />
+    <circle cx="12" cy="12" r="3" />
   </Icon>
 }
 
@@ -263,5 +263,96 @@ export function RefreshCwIcon(props: IconProps) {
   return <Icon {...props}>
     <path d="M13 8a5 5 0 0 1-8.75 3.3M3 8a5 5 0 0 1 8.75-3.3" />
     <path d="M11.75 2.25v2.5h-2.5M4.25 13.75v-2.5h2.5" />
+  </Icon>
+}
+
+export function PaletteIcon(props: IconProps) {
+  return <Icon {...props}>
+    <path d="M8 2.25a5.75 5.75 0 1 0 0 11.5h.75a1.5 1.5 0 0 0 1.06-2.56 1.5 1.5 0 0 1 1.06-2.56h1.13a1.75 1.75 0 0 0 1.75-1.75A4.63 4.63 0 0 0 8 2.25Z" />
+    <circle cx="5.5" cy="7.25" r=".75" fill="currentColor" stroke="none" />
+    <circle cx="7.75" cy="5.25" r=".75" fill="currentColor" stroke="none" />
+    <circle cx="10.25" cy="6" r=".75" fill="currentColor" stroke="none" />
+  </Icon>
+}
+
+export function DatabaseIcon(props: IconProps) {
+  return <Icon {...props}>
+    <ellipse cx="8" cy="4" rx="5.25" ry="1.85" />
+    <path d="M2.75 4v8c0 1.02 2.35 1.85 5.25 1.85s5.25-.83 5.25-1.85V4" />
+    <path d="M2.75 8c0 1.02 2.35 1.85 5.25 1.85S13.25 9.02 13.25 8" />
+  </Icon>
+}
+
+export function FolderOpenIcon(props: IconProps) {
+  return <Icon {...props}>
+    <path d="M2 5a1.5 1.5 0 0 1 1.5-1.5h2.6l1.3 1.4h4.6a1.5 1.5 0 0 1 1.5 1.5v.85" />
+    <path d="M2 11.75 3.3 7.5a1.25 1.25 0 0 1 1.2-.9h8.7a1 1 0 0 1 .96 1.28l-1.1 3.7a1.5 1.5 0 0 1-1.44 1.07H3.3a1.3 1.3 0 0 1-1.3-1.3Z" />
+  </Icon>
+}
+
+export function UploadIcon(props: IconProps) {
+  return <Icon {...props}>
+    <path d="M8 10V2.5M5.25 5.25 8 2.5l2.75 2.75" />
+    <path d="M2.75 11.25v1a1.5 1.5 0 0 0 1.5 1.5h7.5a1.5 1.5 0 0 0 1.5-1.5v-1" />
+  </Icon>
+}
+
+export function CopyIcon(props: IconProps) {
+  return <Icon {...props}>
+    <rect x="5.5" y="5.5" width="8" height="8" rx="1.5" />
+    <path d="M3.5 10.5H3a1.5 1.5 0 0 1-1.5-1.5V3A1.5 1.5 0 0 1 3 1.5h6A1.5 1.5 0 0 1 10.5 3v.5" />
+  </Icon>
+}
+
+export function RotateCcwIcon(props: IconProps) {
+  return <Icon {...props}>
+    <path d="M3 8a5 5 0 1 0 1.5-3.55L3 6" />
+    <path d="M3 2.75V6h3.25" />
+  </Icon>
+}
+
+export function LayoutIcon(props: IconProps) {
+  return <Icon {...props}>
+    <rect x="2.25" y="2.5" width="11.5" height="11" rx="1.75" />
+    <path d="M2.25 6h11.5M6.25 6v7.5" />
+  </Icon>
+}
+
+export function ListChecksIcon(props: IconProps) {
+  return <Icon {...props}>
+    <path d="M2.5 5 4 6.5 6.5 3.75" />
+    <path d="M8.5 5.25h5" />
+    <path d="M2.5 11 4 12.5 6.5 9.75" />
+    <path d="M8.5 11.25h5" />
+  </Icon>
+}
+
+export function CornerUpRightIcon(props: IconProps) {
+  return <Icon {...props}>
+    <path d="M10.5 4.25 13.75 7.5 10.5 10.75" />
+    <path d="M2.75 12.25v-1.75a3 3 0 0 1 3-3h8" />
+  </Icon>
+}
+
+export function ArchiveIcon(props: IconProps) {
+  return <Icon {...props}>
+    <rect x="2" y="2.75" width="12" height="3" rx="1" />
+    <path d="M3.25 5.75v6.5a1.5 1.5 0 0 0 1.5 1.5h6.5a1.5 1.5 0 0 0 1.5-1.5v-6.5" />
+    <path d="M6.5 9h3" />
+  </Icon>
+}
+
+export function ArchiveRestoreIcon(props: IconProps) {
+  return <Icon {...props}>
+    <rect x="2" y="2.75" width="12" height="3" rx="1" />
+    <path d="M3.25 5.75v6.5a1.5 1.5 0 0 0 1.5 1.5h6.5a1.5 1.5 0 0 0 1.5-1.5v-6.5" />
+    <path d="M8 11.75V8M6.25 9.75 8 8l1.75 1.75" />
+  </Icon>
+}
+
+export function GlobeIcon(props: IconProps) {
+  return <Icon {...props}>
+    <circle cx="8" cy="8" r="5.75" />
+    <path d="M2.5 8h11M8 2.25c1.6 1.55 2.4 3.5 2.4 5.75s-.8 4.2-2.4 5.75c-1.6-1.55-2.4-3.5-2.4-5.75S6.4 3.8 8 2.25Z" />
   </Icon>
 }

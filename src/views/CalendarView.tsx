@@ -9,8 +9,6 @@ import { OverdueRemindersBanner } from '../components/OverdueRemindersBanner'
 import { DateNavigator, SegmentedControl } from '../components/ui'
 import type { ActionRunner } from '../components/ui'
 import { useGlobalShortcut, usePeriodNavigationShortcuts } from '../hooks/useGlobalShortcut'
-import { loadMonthlyDisplayMode, saveMonthlyDisplayMode } from '../preferences'
-import type { CalendarDisplayMode } from '../preferences'
 import { REMINDER_KEYS } from '../query-keys'
 import {
   buildRangePreset,
@@ -19,7 +17,8 @@ import {
   shiftRangeToLatest,
 } from '../range-summary'
 import type { DateRangeBounds, RangePresetId } from '../range-summary'
-import type { DailyRangeDto, ISODate, MonthCalendarDto } from '../types'
+import { useAppSettingsContext } from '../SettingsContext'
+import type { CalendarDisplayMode, DailyRangeDto, ISODate, MonthCalendarDto } from '../types'
 import {
   addDays,
   formatDateRangeLabel,
@@ -74,10 +73,11 @@ export function CalendarView({
   onOpenProjectDetail: (projectId: string) => void
   onAction: ActionRunner
 }) {
+  const { settings, updateSettings } = useAppSettingsContext()
   const [quickTitle, setQuickTitle] = useState('')
   const [quickDate, setQuickDate] = useState(today)
   const [quickError, setQuickError] = useState<string | null>(null)
-  const [displayMode, setDisplayMode] = useState<CalendarDisplayMode>(() => loadMonthlyDisplayMode())
+  const displayMode = settings.defaultMonthDisplayMode
   const [activeDayDate, setActiveDayDate] = useState<ISODate | null>(null)
   const [clampedNotice, setClampedNotice] = useState(false)
 
@@ -150,11 +150,11 @@ export function CalendarView({
   }, [activeDayDate, selectDay])
 
   const summarizeWeekForDate = useCallback((date: ISODate) => {
-    const start = getWeekStart(date)
+    const start = getWeekStart(date, settings.weekStartDay)
     setClampedNotice(false)
     onRangeChange({ startDate: start, endDate: addDays(start, 6) })
     onModeChange('range')
-  }, [onRangeChange, onModeChange])
+  }, [onRangeChange, onModeChange, settings.weekStartDay])
 
   const showDateInMonth = useCallback((date: ISODate) => {
     const targetMonth = date.slice(0, 7)
@@ -183,7 +183,7 @@ export function CalendarView({
     onRangeChange(shiftRangeToLatest(rangeBounds.startDate, rangeBounds.endDate, effectiveToday))
   }, [mode, currentMonth, rangeBounds, effectiveToday, onMonthChange, onRangeChange])
 
-  usePeriodNavigationShortcuts(stepPeriod, jumpToCurrentPeriod)
+  usePeriodNavigationShortcuts(stepPeriod, jumpToCurrentPeriod, { enabled: settings.singleKeyShortcuts })
 
   useGlobalShortcut((event) => {
     const lower = event.key.toLowerCase()
@@ -194,11 +194,10 @@ export function CalendarView({
       event.preventDefault()
       onModeChange('range')
     }
-  })
+  }, { enabled: settings.singleKeyShortcuts })
 
   const handleDisplayModeChange = (next: CalendarDisplayMode) => {
-    setDisplayMode(next)
-    saveMonthlyDisplayMode(next)
+    void updateSettings({ defaultMonthDisplayMode: next }, { key: 'settings:month-display', keepNotice: true })
   }
 
   const creatingQuick = pendingKey === 'calendar:quick-create'
@@ -242,7 +241,7 @@ export function CalendarView({
 
   const periodLabel = mode === 'month'
     ? (month ? formatMonthLabel(month) : '')
-    : formatDateRangeLabel(rangeBounds.startDate, rangeBounds.endDate)
+    : formatDateRangeLabel(rangeBounds.startDate, rangeBounds.endDate, settings.dateFormat)
 
   return <section className="view-stack calendar-view" aria-label="Calendar">
     <div className="page-toolbar calendar-toolbar">
@@ -320,6 +319,7 @@ export function CalendarView({
           displayMode={displayMode}
           pendingKey={pendingKey}
           onSelectDay={selectDay}
+          onOpenProjectDetail={onOpenProjectDetail}
           onAction={onAction}
         /> : <CalendarRangeSummary
           range={rangeData}

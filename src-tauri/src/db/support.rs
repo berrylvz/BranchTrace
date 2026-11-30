@@ -1,8 +1,10 @@
-use crate::models::{ApiError, ClockContext, ErrorCode};
-use chrono::{Datelike, Duration, Local, NaiveDate, Utc};
+use crate::models::{ApiError, ClockContext, ErrorCode, WeekStartDay};
+use chrono::{DateTime, Datelike, Duration, NaiveDate, Utc};
 use rusqlite::{
     Connection, ErrorCode as SqliteErrorCode, Params, Row, Transaction, TransactionBehavior,
 };
+
+pub const SYSTEM_TIME_ZONE: &str = "system";
 
 fn begin_immediate(connection: &mut Connection) -> Result<Transaction<'_>, ApiError> {
     connection
@@ -53,18 +55,131 @@ pub(super) fn now_utc() -> String {
     Utc::now().to_rfc3339()
 }
 
-pub(super) fn local_today() -> NaiveDate {
-    Local::now().date_naive()
+pub(crate) fn validate_time_zone(raw: &str) -> Result<String, ApiError> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(ApiError::new(
+            ErrorCode::InvalidInput,
+            "Time zone cannot be empty",
+        ));
+    }
+    if trimmed.eq_ignore_ascii_case(SYSTEM_TIME_ZONE) {
+        return Ok(SYSTEM_TIME_ZONE.to_string());
+    }
+    let tz = jiff::tz::TimeZone::get(trimmed).map_err(|_| {
+        ApiError::new(
+            ErrorCode::InvalidInput,
+            format!("Invalid IANA time zone: {trimmed}"),
+        )
+    })?;
+    Ok(tz.iana_name().unwrap_or(trimmed).to_string())
 }
 
-pub fn clock_context() -> ClockContext {
-    let today = local_today();
-    let week_start = today - Duration::days(today.weekday().num_days_from_monday() as i64);
+fn resolve_time_zone(setting: &str) -> jiff::tz::TimeZone {
+    let trimmed = setting.trim();
+    if trimmed.is_empty() || trimmed.eq_ignore_ascii_case(SYSTEM_TIME_ZONE) {
+        return jiff::tz::TimeZone::system();
+    }
+    jiff::tz::TimeZone::get(trimmed).unwrap_or_else(|_| jiff::tz::TimeZone::system())
+}
+
+fn utc_to_zoned(now: DateTime<Utc>, time_zone_setting: &str) -> jiff::Zoned {
+    let timestamp = jiff::Timestamp::new(now.timestamp(), now.timestamp_subsec_nanos() as i32)
+        .unwrap_or_else(|_| jiff::Timestamp::now());
+    timestamp.to_zoned(resolve_time_zone(time_zone_setting))
+}
+
+pub(super) fn format_offset_label(offset_seconds: i32) -> String {
+    if offset_seconds == 0 {
+        return "UTC".to_string();
+    }
+    let sign = if offset_seconds >= 0 { '+' } else { '-' };
+    let total_minutes = offset_seconds.abs() / 60;
+    let hours = total_minutes / 60;
+    let minutes = total_minutes % 60;
+    if minutes == 0 {
+        format!("UTC{sign}{hours}")
+    } else {
+        format!("UTC{sign}{hours}:{minutes:02}")
+    }
+}
+
+pub(super) fn today_in_time_zone_at(time_zone_setting: &str, now: DateTime<Utc>) -> NaiveDate {
+    let zoned = utc_to_zoned(now, time_zone_setting);
+    let date = zoned.date();
+    NaiveDate::from_ymd_opt(date.year() as i32, date.month() as u32, date.day() as u32)
+        .expect("jiff civil date is always a valid NaiveDate")
+}
+
+pub(super) fn app_today(connection: &Connection) -> NaiveDate {
+    let setting =
+        super::settings::get_time_zone(connection).unwrap_or_else(|_| SYSTEM_TIME_ZONE.to_string());
+    today_in_time_zone_at(&setting, Utc::now())
+}
+
+pub(super) fn format_backup_stamp_in_tz(time_zone_setting: &str, now: DateTime<Utc>) -> String {
+    let zoned = utc_to_zoned(now, time_zone_setting);
+    let dt = zoned.datetime();
+    format!(
+        "{:04}{:02}{:02}-{:02}{:02}{:02}",
+        dt.year(),
+        dt.month(),
+        dt.day(),
+        dt.hour(),
+        dt.minute(),
+        dt.second()
+    )
+}
+
+#[cfg(test)]
+pub(super) fn local_today() -> NaiveDate {
+    today_in_time_zone_at(SYSTEM_TIME_ZONE, Utc::now())
+}
+
+pub(super) fn clock_context_for_at(
+    week_start_day: WeekStartDay,
+    time_zone_setting: &str,
+    now: DateTime<Utc>,
+) -> ClockContext {
+    let configured =
+        validate_time_zone(time_zone_setting).unwrap_or_else(|_| SYSTEM_TIME_ZONE.to_string());
+    let zoned = utc_to_zoned(now, &configured);
+    let date = zoned.date();
+    let today = NaiveDate::from_ymd_opt(date.year() as i32, date.month() as u32, date.day() as u32)
+        .expect("jiff civil date is always a valid NaiveDate");
+    let offset = match week_start_day {
+        WeekStartDay::Monday => today.weekday().num_days_from_monday() as i64,
+        WeekStartDay::Sunday => today.weekday().num_days_from_sunday() as i64,
+    };
+    let week_start = today - Duration::days(offset);
+    let offset_label = format_offset_label(zoned.offset().seconds());
+    let time_zone_id = zoned
+        .time_zone()
+        .iana_name()
+        .map(str::to_string)
+        .unwrap_or_else(|| offset_label.clone());
+    let time_zone_label = if time_zone_id == "UTC" || time_zone_id == offset_label {
+        offset_label.clone()
+    } else {
+        format!("{time_zone_id} ({offset_label})")
+    };
     ClockContext {
         today: today.format("%Y-%m-%d").to_string(),
         week_start: week_start.format("%Y-%m-%d").to_string(),
-        time_zone_label: Local::now().format("%Z").to_string(),
+        time_zone_label,
+        time_zone_id,
+        time_zone_offset: offset_label,
+        configured_time_zone: configured,
     }
+}
+
+pub fn clock_context_for(week_start_day: WeekStartDay, time_zone_setting: &str) -> ClockContext {
+    clock_context_for_at(week_start_day, time_zone_setting, Utc::now())
+}
+
+#[cfg(test)]
+pub fn clock_context() -> ClockContext {
+    clock_context_for(WeekStartDay::Monday, SYSTEM_TIME_ZONE)
 }
 
 pub(super) fn parse_date(value: &str) -> Result<NaiveDate, ApiError> {

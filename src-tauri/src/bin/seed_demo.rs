@@ -96,10 +96,11 @@ fn main() -> ExitCode {
             );
             println!("  Anchor today : {}", summary.anchor_today);
             println!(
-                "  Projects     : {} visible, {} in Trash ({} progress records)",
+                "  Projects     : {} visible, {} in Trash ({} progress records, {} daily plan entries)",
                 summary.visible_project_count,
                 summary.trashed_project_count,
-                summary.progress_record_count
+                summary.progress_record_count,
+                summary.plan_entry_count
             );
             println!(
                 "  Reminders    : {} visible, {} in Trash",

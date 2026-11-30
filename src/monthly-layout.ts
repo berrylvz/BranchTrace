@@ -1,5 +1,5 @@
 import type { MonthlyDisplayMode } from './preferences.ts'
-import type { MonthDayDto, ReminderDailyItem } from './types'
+import type { MonthDayDto, ProjectDailyItem, ReminderDailyItem } from './types'
 
 export type MonthDensity = 'comfortable' | 'cozy' | 'compact'
 
@@ -9,21 +9,17 @@ export interface MonthCellMetrics {
   padX: number
   cellGap: number
   headerHeight: number
-  statsHeight: number
   itemHeight: number
   itemGap: number
   moreHeight: number
-  inlineStats: boolean
-  inlineStatsWithToday: boolean
   showDateHint: boolean
-  compactDetails: boolean
 }
 
-export interface CellReminderVisibility {
+export interface CellItemVisibility {
   visibleCount: number
   hiddenCount: number
   showMoreRow: boolean
-  showHeaderReminderCount: boolean
+  showHeaderOverflow: boolean
 }
 
 export interface OverdueStripLayout {
@@ -50,51 +46,46 @@ export function computeMonthCellMetrics(cellWidth: number, cellHeight: number): 
       : 'compact'
 
   const base = density === 'comfortable'
-    ? { padY: 6, padX: 6, cellGap: 4, headerHeight: 22, statsHeight: 18, itemHeight: 22, itemGap: 3, moreHeight: 18 }
+    ? { padY: 6, padX: 6, cellGap: 4, headerHeight: 22, itemHeight: 22, itemGap: 3, moreHeight: 18 }
     : density === 'cozy'
-      ? { padY: 5, padX: 6, cellGap: 3, headerHeight: 20, statsHeight: 17, itemHeight: 20, itemGap: 2, moreHeight: 17 }
-      : { padY: 4, padX: 5, cellGap: 2, headerHeight: 19, statsHeight: 16, itemHeight: 19, itemGap: 2, moreHeight: 16 }
+      ? { padY: 5, padX: 6, cellGap: 3, headerHeight: 20, itemHeight: 20, itemGap: 2, moreHeight: 17 }
+      : { padY: 4, padX: 5, cellGap: 2, headerHeight: 19, itemHeight: 19, itemGap: 2, moreHeight: 16 }
 
   return {
     density,
     ...base,
-    inlineStats: effectiveWidth >= 156,
-    inlineStatsWithToday: effectiveWidth >= 190,
     showDateHint: effectiveWidth >= 164,
-    compactDetails: effectiveWidth < 114,
   }
 }
 
-export function computeCellReminderVisibility(
-  totalReminders: number,
+export function computeCellItemVisibility(
+  totalItems: number,
   cellHeight: number,
-  hasSeparateStatsRow: boolean,
   metrics: MonthCellMetrics,
-): CellReminderVisibility {
-  if (totalReminders <= 0) {
-    return { visibleCount: 0, hiddenCount: 0, showMoreRow: false, showHeaderReminderCount: false }
+): CellItemVisibility {
+  if (totalItems <= 0) {
+    return { visibleCount: 0, hiddenCount: 0, showMoreRow: false, showHeaderOverflow: false }
   }
   if (cellHeight <= 0) {
-    const fallback = Math.min(totalReminders, 2)
+    const fallback = Math.min(totalItems, 2)
     return {
       visibleCount: fallback,
-      hiddenCount: totalReminders - fallback,
-      showMoreRow: totalReminders > fallback,
-      showHeaderReminderCount: false,
+      hiddenCount: totalItems - fallback,
+      showMoreRow: totalItems > fallback,
+      showHeaderOverflow: false,
     }
   }
 
   // Reserve 2px for the cell border and fractional-pixel rounding safety.
   const innerHeight = Math.floor(cellHeight) - 2 - metrics.padY * 2
-  const statsBlock = hasSeparateStatsRow ? metrics.statsHeight + metrics.cellGap : 0
-  const availableHeight = innerHeight - metrics.headerHeight - metrics.cellGap - statsBlock
+  const availableHeight = innerHeight - metrics.headerHeight - metrics.cellGap
 
   if (availableHeight < metrics.moreHeight) {
     return {
       visibleCount: 0,
-      hiddenCount: totalReminders,
+      hiddenCount: totalItems,
       showMoreRow: false,
-      showHeaderReminderCount: true,
+      showHeaderOverflow: true,
     }
   }
 
@@ -102,12 +93,12 @@ export function computeCellReminderVisibility(
     0,
     Math.floor((availableHeight + metrics.itemGap) / (metrics.itemHeight + metrics.itemGap)),
   )
-  if (totalReminders <= maxFitAll) {
+  if (totalItems <= maxFitAll) {
     return {
-      visibleCount: totalReminders,
+      visibleCount: totalItems,
       hiddenCount: 0,
       showMoreRow: false,
-      showHeaderReminderCount: false,
+      showHeaderOverflow: false,
     }
   }
 
@@ -115,13 +106,13 @@ export function computeCellReminderVisibility(
   const fitWithMore = availableWithMore >= metrics.itemHeight
     ? Math.floor((availableWithMore + metrics.itemGap) / (metrics.itemHeight + metrics.itemGap))
     : 0
-  const visibleCount = Math.min(fitWithMore, Math.max(0, totalReminders - 1))
+  const visibleCount = Math.min(fitWithMore, Math.max(0, totalItems - 1))
 
   return {
     visibleCount,
-    hiddenCount: totalReminders - visibleCount,
+    hiddenCount: totalItems - visibleCount,
     showMoreRow: true,
-    showHeaderReminderCount: false,
+    showHeaderOverflow: false,
   }
 }
 
@@ -156,6 +147,11 @@ export interface CellReminderEntry {
   item: ReminderDailyItem
 }
 
+export type MonthCellItem =
+  | { kind: 'reminder'; key: string; item: ReminderDailyItem }
+  | { kind: 'completed'; key: string; item: ProjectDailyItem }
+  | { kind: 'progressed'; key: string; item: ProjectDailyItem }
+
 export function getCellRemindersForDisplayMode(
   day: Pick<MonthDayDto, 'plannedReminders' | 'crossDayCompletedReminders'>,
   mode: MonthlyDisplayMode,
@@ -189,4 +185,29 @@ export function getCellRemindersForDisplayMode(
     ...day.plannedReminders.map((item) => ({ key: `planned-${item.reminder.id}`, item })),
     ...day.crossDayCompletedReminders.map((item) => ({ key: `completed-${item.reminder.id}`, item })),
   ]
+}
+
+export function getMonthCellItems(
+  day: Pick<
+    MonthDayDto,
+    'plannedReminders' | 'crossDayCompletedReminders' | 'completedProjects' | 'progressedProjects'
+  >,
+  mode: MonthlyDisplayMode,
+): MonthCellItem[] {
+  const reminders = getCellRemindersForDisplayMode(day, mode).map<MonthCellItem>(({ key, item }) => ({
+    kind: 'reminder',
+    key: `reminder-${key}`,
+    item,
+  }))
+  const completed = day.completedProjects.map<MonthCellItem>((item) => ({
+    kind: 'completed',
+    key: `completed-project-${item.projectId}`,
+    item,
+  }))
+  const progressed = day.progressedProjects.map<MonthCellItem>((item) => ({
+    kind: 'progressed',
+    key: `progressed-project-${item.projectId}`,
+    item,
+  }))
+  return [...reminders, ...completed, ...progressed]
 }

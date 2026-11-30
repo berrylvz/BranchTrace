@@ -1,9 +1,18 @@
+use super::backup::{
+    create_sqlite_backup, export_json_backup, get_storage_info, import_json_backup,
+};
 use super::demo::{create_demo_database_file, populate_demo_data};
+use super::plans::{
+    add_projects_to_plan_on, carry_over_daily_plan_on, get_daily_plan_on,
+    remove_project_from_plan_on, reorder_daily_plan_on,
+};
 use super::projects::{
-    create_project, get_project_detail, get_project_progress_month, get_project_tree,
-    get_project_tree_on, rename_project, reorder_project_siblings, restore_project,
+    archive_expired_completed_projects_on, archive_project, create_project, get_project_detail,
+    get_project_progress_month, get_project_tree, get_project_tree_on, move_project,
+    preview_auto_archive_completed_on, rename_project, reorder_project_siblings, restore_project,
     set_all_projects_expanded, set_project_expanded, set_project_progress, set_project_progress_on,
-    set_project_terminal, update_project_terminal_date,
+    set_project_terminal, set_project_terminal_on, unarchive_project, update_project_terminal_date,
+    update_project_terminal_date_on,
 };
 use super::reminders::{
     complete_reminder, complete_reminder_on, create_reminder, create_reminder_on,
@@ -11,11 +20,16 @@ use super::reminders::{
 };
 use super::repo::{project_record_by_id, tree_order};
 use super::schema::{initialize_connection, initialize_in_memory};
-use super::settings::{get_app_settings, set_theme_mode};
-use super::support::{clock_context, date_string, local_today, now_utc, parse_date};
+use super::settings::{get_app_settings, reset_app_settings, set_theme_mode, update_app_settings};
+use super::support::{
+    app_today, clock_context, clock_context_for, clock_context_for_at, date_string,
+    format_backup_stamp_in_tz, format_offset_label, local_today, now_utc, parse_date,
+    today_in_time_zone_at, validate_time_zone, SYSTEM_TIME_ZONE,
+};
 use super::trash::{
     empty_trash, hard_delete_project_tx, list_trash, permanently_delete_trash_entry,
-    preview_project_trash, restore_trash_entry, trash_project, trash_reminder,
+    preview_expired_trash_at, preview_project_trash, purge_expired_trash_at, restore_trash_entry,
+    trash_project, trash_reminder,
 };
 use super::views::{
     apply_short_ids, get_daily_range_on, get_daily_week, get_daily_week_on, get_month_calendar,
@@ -23,9 +37,12 @@ use super::views::{
 };
 use super::worker::DbHandle;
 use crate::models::{
-    ApiError, ErrorCode, ItemStatus, ProjectDailyItem, ProjectRecord, TerminalStatus, ThemeMode,
+    AccentColor, ApiError, AppSettings, AppSettingsPatch, CalendarDisplayMode, DateFormat,
+    DefaultProjectFilter, DisplayDensity, ErrorCode, FontScale, ItemStatus, ProjectDailyItem,
+    ProjectRecord, RangeBreakdownMode, RangePreset, ReducedMotion, StartupView, TerminalStatus,
+    ThemeMode, WeekStartDay,
 };
-use chrono::{Datelike, Duration, NaiveDate};
+use chrono::{Datelike, Duration, NaiveDate, Utc};
 use rusqlite::{params, Connection};
 use uuid::Uuid;
 
@@ -46,6 +63,8 @@ fn project_tree_is_depth_first_and_sort_stable() {
         status: ItemStatus::Active,
         completed_date: None,
         canceled_date: None,
+        archived_at: None,
+        archive_exempt: false,
         sort_order: 1024,
         version: 0,
         is_expanded: true,
@@ -57,6 +76,8 @@ fn project_tree_is_depth_first_and_sort_stable() {
         status: ItemStatus::Active,
         completed_date: None,
         canceled_date: None,
+        archived_at: None,
+        archive_exempt: false,
         sort_order: 1024,
         version: 0,
         is_expanded: true,
@@ -68,6 +89,8 @@ fn project_tree_is_depth_first_and_sort_stable() {
         status: ItemStatus::Active,
         completed_date: None,
         canceled_date: None,
+        archived_at: None,
+        archive_exempt: false,
         sort_order: 2048,
         version: 0,
         is_expanded: true,
@@ -338,6 +361,8 @@ fn tree_order_handles_deep_trees_and_cycles_iteratively() {
             status: ItemStatus::Active,
             completed_date: None,
             canceled_date: None,
+            archived_at: None,
+            archive_exempt: false,
             sort_order: 1024,
             version: 0,
             is_expanded: true,
@@ -350,6 +375,8 @@ fn tree_order_handles_deep_trees_and_cycles_iteratively() {
         status: ItemStatus::Active,
         completed_date: None,
         canceled_date: None,
+        archived_at: None,
+        archive_exempt: false,
         sort_order: 1024,
         version: 0,
         is_expanded: true,
@@ -361,6 +388,8 @@ fn tree_order_handles_deep_trees_and_cycles_iteratively() {
         status: ItemStatus::Active,
         completed_date: None,
         canceled_date: None,
+        archived_at: None,
+        archive_exempt: false,
         sort_order: 1024,
         version: 0,
         is_expanded: true,
@@ -517,7 +546,11 @@ fn month_calendar_builds_full_week_grid_and_aggregates_projects_and_reminders() 
     let tomorrow_str = date_string(today + Duration::days(1));
     let overdue_past_str = date_string(today - Duration::days(45));
 
-    let completed_and_progressed = expansion_test_project(&mut connection, "Alpha", None);
+    let parent_project = expansion_test_project(&mut connection, "Parent", None);
+    let completed_and_progressed =
+        expansion_test_project(&mut connection, "Alpha", Some(parent_project.as_str()));
+    let duplicate_done = expansion_test_project(&mut connection, "Duplicate", None);
+    let duplicate_progressed = expansion_test_project(&mut connection, "Duplicate", None);
     let progressed_only = expansion_test_project(&mut connection, "Beta", None);
     set_project_progress(
         &mut connection,
@@ -532,6 +565,21 @@ fn month_calendar_builds_full_week_grid_and_aggregates_projects_and_reminders() 
         &completed_and_progressed,
         1,
         TerminalStatus::Completed,
+    )
+    .unwrap();
+    set_project_terminal(
+        &mut connection,
+        &duplicate_done,
+        0,
+        TerminalStatus::Completed,
+    )
+    .unwrap();
+    set_project_progress(
+        &mut connection,
+        &duplicate_progressed,
+        Some(today_str.clone()),
+        true,
+        0,
     )
     .unwrap();
     set_project_progress(
@@ -592,8 +640,32 @@ fn month_calendar_builds_full_week_grid_and_aggregates_projects_and_reminders() 
         .find(|day| day.date == today_str)
         .expect("today must be in current month grid");
     assert!(today_cell.in_current_month);
-    assert_eq!(today_cell.completed_project_count, 1);
-    assert_eq!(today_cell.progressed_project_count, 1);
+    assert_eq!(today_cell.completed_project_count, 2);
+    assert_eq!(today_cell.progressed_project_count, 2);
+    assert_eq!(today_cell.completed_projects.len(), 2);
+    assert_eq!(today_cell.progressed_projects.len(), 2);
+    assert_eq!(today_cell.completed_projects[0].title, "Alpha");
+    assert_eq!(
+        today_cell.completed_projects[0].parent_path,
+        vec!["Parent".to_string()]
+    );
+    assert_eq!(
+        today_cell.completed_projects[0].progressed_same_day,
+        Some(true)
+    );
+    assert_eq!(today_cell.completed_projects[1].title, "Duplicate");
+    assert_eq!(
+        today_cell.completed_projects[1].progressed_same_day,
+        Some(false)
+    );
+    assert_eq!(today_cell.progressed_projects[0].title, "Beta");
+    assert_eq!(today_cell.progressed_projects[1].title, "Duplicate");
+    assert!(today_cell.completed_projects[1].short_id.is_some());
+    assert!(today_cell.progressed_projects[1].short_id.is_some());
+    assert_ne!(
+        today_cell.completed_projects[1].short_id,
+        today_cell.progressed_projects[1].short_id
+    );
     assert_eq!(today_cell.planned_reminders.len(), 1);
     assert_eq!(
         today_cell.planned_reminders[0].reminder.id,
@@ -1032,6 +1104,26 @@ fn demo_seed_populates_all_showcase_features_across_anchor_dates() {
         let today_cell = month.days.iter().find(|d| d.date == today_str).unwrap();
         assert_eq!(today_cell.completed_project_count, 2);
         assert!(today_cell.progressed_project_count >= 5);
+        assert_eq!(
+            today_cell.completed_projects.len() as i64,
+            today_cell.completed_project_count
+        );
+        assert_eq!(
+            today_cell.progressed_projects.len() as i64,
+            today_cell.progressed_project_count
+        );
+        assert!(today_cell
+            .completed_projects
+            .iter()
+            .any(|p| p.progressed_same_day == Some(true)));
+        assert!(today_cell
+            .completed_projects
+            .iter()
+            .any(|p| p.short_id.as_deref() == Some("a4c1f")));
+        assert!(today_cell
+            .progressed_projects
+            .iter()
+            .any(|p| p.short_id.as_deref() == Some("a4c1e")));
 
         // Nested project trash isolation & overdue reminder restore.
         let project_trash = list_trash(&connection, "project").unwrap();
@@ -1226,6 +1318,1389 @@ fn daily_range_validates_bounds_and_aggregates_projects_reminders_and_global_ove
             .code,
         ErrorCode::InvalidDate
     );
+}
+
+#[test]
+fn app_settings_update_validation_and_reset_round_trip() {
+    let mut connection = test_connection();
+    let defaults = get_app_settings(&connection).unwrap();
+    assert_eq!(defaults, AppSettings::default());
+
+    let updated = update_app_settings(
+        &mut connection,
+        AppSettingsPatch {
+            theme_mode: Some("dark".into()),
+            accent_color: Some("ocean".into()),
+            display_density: Some("compact".into()),
+            font_scale: Some("lg".into()),
+            reduced_motion: Some("on".into()),
+            default_startup_view: Some("calendar-range".into()),
+            default_project_filter: Some("active".into()),
+            inactive_threshold_days: Some(30),
+            activity_timeline_days: Some(21),
+            week_start_day: Some("sunday".into()),
+            date_format: Some("iso".into()),
+            time_zone: Some("Asia/Shanghai".into()),
+            default_month_display_mode: Some("planned".into()),
+            default_range_preset: Some("this-week".into()),
+            default_range_breakdown: Some("days".into()),
+            range_hide_empty_days: Some(true),
+            overdue_banner_default_expanded: Some(true),
+            single_key_shortcuts: Some(false),
+            undo_toast_duration_ms: Some(8000),
+            auto_check_updates: Some(false),
+            trash_auto_clean_days: Some(90),
+            completed_project_auto_archive_days: Some(90),
+        },
+    )
+    .unwrap();
+
+    assert_eq!(updated.theme_mode, ThemeMode::Dark);
+    assert_eq!(updated.accent_color, AccentColor::Ocean);
+    assert_eq!(updated.display_density, DisplayDensity::Compact);
+    assert_eq!(updated.font_scale, FontScale::Lg);
+    assert_eq!(updated.reduced_motion, ReducedMotion::On);
+    assert_eq!(updated.default_startup_view, StartupView::CalendarRange);
+    assert_eq!(updated.default_project_filter, DefaultProjectFilter::Active);
+    assert_eq!(updated.inactive_threshold_days, 30);
+    assert_eq!(updated.activity_timeline_days, 21);
+    assert_eq!(updated.week_start_day, WeekStartDay::Sunday);
+    assert_eq!(updated.date_format, DateFormat::Iso);
+    assert_eq!(updated.time_zone, "Asia/Shanghai");
+    assert_eq!(
+        updated.default_month_display_mode,
+        CalendarDisplayMode::Planned
+    );
+    assert_eq!(updated.default_range_preset, RangePreset::ThisWeek);
+    assert_eq!(updated.default_range_breakdown, RangeBreakdownMode::Days);
+    assert!(updated.range_hide_empty_days);
+    assert!(updated.overdue_banner_default_expanded);
+    assert!(!updated.single_key_shortcuts);
+    assert_eq!(updated.undo_toast_duration_ms, 8000);
+    assert!(!updated.auto_check_updates);
+    assert_eq!(updated.trash_auto_clean_days, 90);
+    assert_eq!(updated.completed_project_auto_archive_days, 90);
+    assert_eq!(get_app_settings(&connection).unwrap(), updated);
+
+    // Invalid inputs must fail without modifying persisted settings.
+    assert_eq!(
+        update_app_settings(
+            &mut connection,
+            AppSettingsPatch {
+                accent_color: Some("neon".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap_err()
+        .code,
+        ErrorCode::InvalidInput
+    );
+    assert_eq!(
+        update_app_settings(
+            &mut connection,
+            AppSettingsPatch {
+                activity_timeline_days: Some(10),
+                ..Default::default()
+            },
+        )
+        .unwrap_err()
+        .code,
+        ErrorCode::InvalidInput
+    );
+    assert_eq!(
+        update_app_settings(
+            &mut connection,
+            AppSettingsPatch {
+                trash_auto_clean_days: Some(15),
+                ..Default::default()
+            },
+        )
+        .unwrap_err()
+        .code,
+        ErrorCode::InvalidInput
+    );
+    assert_eq!(get_app_settings(&connection).unwrap(), updated);
+
+    let reset = reset_app_settings(&mut connection).unwrap();
+    assert_eq!(reset, AppSettings::default());
+    assert_eq!(
+        get_app_settings(&connection).unwrap(),
+        AppSettings::default()
+    );
+}
+
+#[test]
+fn month_calendar_and_clock_context_respect_sunday_week_start() {
+    let mut connection = test_connection();
+    update_app_settings(
+        &mut connection,
+        AppSettingsPatch {
+            week_start_day: Some("sunday".into()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+
+    // Dec 2026: 2026-12-01 is Tuesday -> Sunday-start grid runs 2026-11-29 (Sun) .. 2027-01-02 (Sat)
+    let dec = get_month_calendar(&connection, "2026-12").unwrap();
+    assert_eq!(dec.grid_start, "2026-11-29");
+    assert_eq!(dec.grid_end, "2027-01-02");
+    assert_eq!(dec.days.len(), 35);
+    assert_eq!(
+        parse_date(&dec.grid_start)
+            .unwrap()
+            .weekday()
+            .num_days_from_sunday(),
+        0
+    );
+    assert_eq!(
+        parse_date(&dec.grid_end)
+            .unwrap()
+            .weekday()
+            .num_days_from_sunday(),
+        6
+    );
+
+    let sun_clock = clock_context_for(WeekStartDay::Sunday, SYSTEM_TIME_ZONE);
+    assert_eq!(
+        parse_date(&sun_clock.week_start)
+            .unwrap()
+            .weekday()
+            .num_days_from_sunday(),
+        0
+    );
+}
+
+#[test]
+fn expired_trash_preview_and_purge_respect_retention_and_nested_batches() {
+    let mut connection = test_connection();
+    let now = Utc::now();
+    let old_ts = (now - Duration::days(45)).to_rfc3339();
+    let fresh_ts = (now - Duration::days(5)).to_rfc3339();
+    let today_str = date_string(local_today());
+
+    let parent = create_project(&mut connection, "Old Parent", None).unwrap();
+    let child = create_project(&mut connection, "Old Child", Some(parent.id.clone())).unwrap();
+    let recent_proj = create_project(&mut connection, "Fresh Project", None).unwrap();
+    let old_rem = create_reminder(&mut connection, "Old Reminder", &today_str).unwrap();
+    let fresh_rem = create_reminder(&mut connection, "Fresh Reminder", &today_str).unwrap();
+
+    let child_trash = trash_project(&mut connection, &child.id).unwrap();
+    let parent_trash = trash_project(&mut connection, &parent.id).unwrap();
+    let recent_proj_trash = trash_project(&mut connection, &recent_proj.id).unwrap();
+    let old_rem_trash = trash_reminder(&mut connection, &old_rem.id).unwrap();
+    let fresh_rem_trash = trash_reminder(&mut connection, &fresh_rem.id).unwrap();
+
+    for old_id in [&child_trash.id, &parent_trash.id, &old_rem_trash.id] {
+        connection
+            .execute(
+                "UPDATE trash_entries SET deleted_at=?1 WHERE id=?2",
+                params![old_ts, old_id],
+            )
+            .unwrap();
+    }
+    for fresh_id in [&recent_proj_trash.id, &fresh_rem_trash.id] {
+        connection
+            .execute(
+                "UPDATE trash_entries SET deleted_at=?1 WHERE id=?2",
+                params![fresh_ts, fresh_id],
+            )
+            .unwrap();
+    }
+
+    let preview = preview_expired_trash_at(&connection, 30, now).unwrap();
+    assert_eq!(preview.expired_project_entries, 2);
+    assert_eq!(preview.expired_reminder_entries, 1);
+    assert_eq!(preview.total_expired_entries, 3);
+
+    let purged = purge_expired_trash_at(&mut connection, 30, now).unwrap();
+    assert_eq!(purged.deleted_project_count, 2);
+    assert_eq!(purged.deleted_reminder_count, 1);
+    assert_eq!(list_trash(&connection, "project").unwrap().len(), 1);
+    assert_eq!(list_trash(&connection, "reminder").unwrap().len(), 1);
+
+    let fk_violations: i64 = connection
+        .prepare("PRAGMA foreign_key_check")
+        .unwrap()
+        .query_map([], |_| Ok(1))
+        .unwrap()
+        .count() as i64;
+    assert_eq!(fk_violations, 0);
+}
+
+#[test]
+fn storage_info_sqlite_vacuum_backup_and_json_export_import_round_trip() {
+    let temp_dir = std::env::temp_dir().join(format!("branchtrace-backup-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&temp_dir).unwrap();
+    let db_path = temp_dir.join("branchtrace.sqlite3");
+
+    let mut connection = initialize_connection(&db_path).unwrap();
+    let anchor = local_today();
+    populate_demo_data(&mut connection, anchor).unwrap();
+    update_app_settings(
+        &mut connection,
+        AppSettingsPatch {
+            accent_color: Some("indigo".into()),
+            week_start_day: Some("sunday".into()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+
+    let info = get_storage_info(&connection, Some(&db_path)).unwrap();
+    assert_eq!(info.project_count, 26);
+    assert_eq!(info.reminder_count, 18);
+    assert_eq!(info.plan_entry_count, 13);
+    assert_eq!(info.trash_count, 7);
+    assert_eq!(info.archived_project_count, 0);
+    assert_eq!(info.schema_version, 3);
+    assert!(info.db_size_bytes > 0);
+
+    // SQLite VACUUM INTO snapshot must be standalone and loadable through DbHandle.
+    let sqlite_backup = create_sqlite_backup(&connection, &db_path, "test-snapshot").unwrap();
+    let backup_path = std::path::PathBuf::from(&sqlite_backup.path);
+    assert!(backup_path.exists());
+    assert!(sqlite_backup.size_bytes > 0);
+    let snapshot_handle = DbHandle::start(backup_path.clone()).unwrap();
+    snapshot_handle.shutdown();
+
+    // JSON export -> mutate DB -> JSON import round-trip + pre-restore safety snapshot.
+    let exported = export_json_backup(&connection, "1.1.0").unwrap();
+    assert_eq!(exported.format, "branchtrace-backup");
+    assert_eq!(exported.projects.len(), 32);
+    assert_eq!(exported.reminders.len(), 21);
+    assert_eq!(exported.trash_entries.len(), 7);
+    assert_eq!(exported.settings.accent_color, AccentColor::Indigo);
+    assert_eq!(exported.settings.week_start_day, WeekStartDay::Sunday);
+
+    // Corrupt backup (self-parent cycle) must be rejected without losing existing data.
+    let mut bad_snapshot = exported.clone();
+    bad_snapshot.projects[0].parent_id = Some(bad_snapshot.projects[0].id.clone());
+    assert_eq!(
+        import_json_backup(&mut connection, Some(&db_path), bad_snapshot)
+            .unwrap_err()
+            .code,
+        ErrorCode::InvalidParent
+    );
+    assert_eq!(get_project_tree(&connection).unwrap().len(), 26);
+
+    // Mutate DB, then restore from valid exported JSON snapshot.
+    create_project(&mut connection, "Temporary Extra Project", None).unwrap();
+    reset_app_settings(&mut connection).unwrap();
+    assert_eq!(get_project_tree(&connection).unwrap().len(), 27);
+
+    let imported = import_json_backup(&mut connection, Some(&db_path), exported).unwrap();
+    assert_eq!(imported.project_count, 32);
+    assert_eq!(imported.reminder_count, 21);
+    assert_eq!(imported.plan_entry_count, 13);
+    assert_eq!(imported.trash_entry_count, 7);
+    assert!(imported.safety_backup_path.is_some());
+    assert!(std::path::Path::new(imported.safety_backup_path.as_ref().unwrap()).exists());
+    assert_eq!(get_project_tree(&connection).unwrap().len(), 26);
+    assert_eq!(
+        get_app_settings(&connection).unwrap().accent_color,
+        AccentColor::Indigo
+    );
+    assert_eq!(
+        get_app_settings(&connection).unwrap().week_start_day,
+        WeekStartDay::Sunday
+    );
+
+    drop(connection);
+    let _ = std::fs::remove_dir_all(&temp_dir);
+}
+
+#[test]
+fn migration_upgrades_v1_database_to_v2_preserving_data() {
+    let temp_dir = std::env::temp_dir().join(format!("branchtrace-v1-upgrade-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&temp_dir).unwrap();
+    let db_path = temp_dir.join("v1.sqlite3");
+
+    // Seed a pure v1 database using only 001_initial.sql.
+    {
+        let conn = Connection::open(&db_path).unwrap();
+        conn.execute_batch("PRAGMA foreign_keys = ON;").unwrap();
+        conn.execute_batch(include_str!("../../migrations/001_initial.sql"))
+            .unwrap();
+        let version: i64 = conn
+            .pragma_query_value(None, "user_version", |row| row.get(0))
+            .unwrap();
+        assert_eq!(version, 1);
+        let now = now_utc();
+        conn.execute(
+            "INSERT INTO projects(id,parent_id,title,status,sort_order,version,created_at,updated_at) VALUES(?1,NULL,?2,'active',1024,0,?3,?3)",
+            params!["p-v1", "Legacy v1 Project", now],
+        )
+        .unwrap();
+    }
+
+    // Opening via initialize_connection runs migrations 002 & 003 without losing v1 data.
+    let mut upgraded = initialize_connection(&db_path).unwrap();
+    let version: i64 = upgraded
+        .pragma_query_value(None, "user_version", |row| row.get(0))
+        .unwrap();
+    assert_eq!(version, 3);
+
+    let today = NaiveDate::from_ymd_opt(2026, 11, 30).unwrap();
+    let tree = get_project_tree_on(&upgraded, today).unwrap();
+    assert_eq!(tree.len(), 1);
+    assert_eq!(tree[0].id, "p-v1");
+    assert!(!tree[0].planned_today);
+
+    let plan = add_projects_to_plan_on(&mut upgraded, None, vec!["p-v1".into()], today).unwrap();
+    assert_eq!(plan.items.len(), 1);
+    assert!(get_project_tree_on(&upgraded, today).unwrap()[0].planned_today);
+
+    drop(upgraded);
+    let _ = std::fs::remove_dir_all(&temp_dir);
+}
+
+#[test]
+fn add_projects_to_plan_is_idempotent_and_appends_sort_order() {
+    let mut connection = test_connection();
+    let today = NaiveDate::from_ymd_opt(2026, 11, 30).unwrap();
+    let p1 = create_project(&mut connection, "Alpha", None).unwrap();
+    let p2 = create_project(&mut connection, "Beta", None).unwrap();
+    let p3 = create_project(&mut connection, "Gamma", None).unwrap();
+
+    let first = add_projects_to_plan_on(
+        &mut connection,
+        None,
+        vec![p1.id.clone(), p2.id.clone(), p1.id.clone()],
+        today,
+    )
+    .unwrap();
+    assert_eq!(first.date, "2026-11-30");
+    assert!(first.editable);
+    assert_eq!(
+        first
+            .items
+            .iter()
+            .map(|i| i.project.project_id.as_str())
+            .collect::<Vec<_>>(),
+        vec![p1.id.as_str(), p2.id.as_str()]
+    );
+    assert_eq!(first.items[0].sort_order, 1024);
+    assert_eq!(first.items[1].sort_order, 2048);
+
+    // Re-adding p1 + adding p3 preserves existing sort order and appends p3 at the end.
+    let second = add_projects_to_plan_on(
+        &mut connection,
+        Some("2026-11-30".into()),
+        vec![p1.id.clone(), p3.id.clone()],
+        today,
+    )
+    .unwrap();
+    assert_eq!(
+        second
+            .items
+            .iter()
+            .map(|i| i.project.project_id.as_str())
+            .collect::<Vec<_>>(),
+        vec![p1.id.as_str(), p2.id.as_str(), p3.id.as_str()]
+    );
+    assert_eq!(second.items[2].sort_order, 3072);
+
+    // Planning for a future date is allowed and editable.
+    let tomorrow_plan = add_projects_to_plan_on(
+        &mut connection,
+        Some("2026-12-01".into()),
+        vec![p2.id.clone()],
+        today,
+    )
+    .unwrap();
+    assert!(tomorrow_plan.editable);
+    assert_eq!(tomorrow_plan.items.len(), 1);
+
+    // ProjectDto::planned_today reflects today's plan only.
+    let tree = get_project_tree_on(&connection, today).unwrap();
+    assert!(tree.iter().find(|p| p.id == p1.id).unwrap().planned_today);
+    let after_remove = remove_project_from_plan_on(&mut connection, None, &p1.id, today).unwrap();
+    assert_eq!(after_remove.items.len(), 2);
+    assert!(
+        !get_project_tree_on(&connection, today)
+            .unwrap()
+            .iter()
+            .find(|p| p.id == p1.id)
+            .unwrap()
+            .planned_today
+    );
+}
+
+#[test]
+fn add_to_plan_rejects_past_date_and_terminal_or_deleted_projects() {
+    let mut connection = test_connection();
+    let today = NaiveDate::from_ymd_opt(2026, 11, 30).unwrap();
+    let active = create_project(&mut connection, "Active", None).unwrap();
+    let completed = create_project(&mut connection, "Done", None).unwrap();
+    set_project_terminal_on(
+        &mut connection,
+        &completed.id,
+        completed.version,
+        TerminalStatus::Completed,
+        today,
+    )
+    .unwrap();
+    let trashed = create_project(&mut connection, "Trashed", None).unwrap();
+    trash_project(&mut connection, &trashed.id).unwrap();
+
+    // Past date rejected for add, remove, and reorder.
+    assert_eq!(
+        add_projects_to_plan_on(
+            &mut connection,
+            Some("2026-11-29".into()),
+            vec![active.id.clone()],
+            today
+        )
+        .unwrap_err()
+        .code,
+        ErrorCode::ScheduleInPast
+    );
+    assert_eq!(
+        remove_project_from_plan_on(
+            &mut connection,
+            Some("2026-11-29".into()),
+            &active.id,
+            today
+        )
+        .unwrap_err()
+        .code,
+        ErrorCode::ScheduleInPast
+    );
+    assert_eq!(
+        reorder_daily_plan_on(&mut connection, Some("2026-11-29".into()), vec![], today)
+            .unwrap_err()
+            .code,
+        ErrorCode::ScheduleInPast
+    );
+
+    // Terminal project rejected.
+    assert_eq!(
+        add_projects_to_plan_on(&mut connection, None, vec![completed.id], today)
+            .unwrap_err()
+            .code,
+        ErrorCode::InvalidStatusTransition
+    );
+
+    // Soft-deleted project rejected.
+    assert_eq!(
+        add_projects_to_plan_on(&mut connection, None, vec![trashed.id], today)
+            .unwrap_err()
+            .code,
+        ErrorCode::NotFound
+    );
+
+    // Reading a past date succeeds and marks editable = false.
+    let past = get_daily_plan_on(&connection, Some("2026-11-29".into()), today).unwrap();
+    assert!(!past.editable);
+}
+
+#[test]
+fn plan_entries_hidden_when_project_trashed_and_back_on_restore() {
+    let mut connection = test_connection();
+    let today = NaiveDate::from_ymd_opt(2026, 11, 30).unwrap();
+    let p1 = create_project(&mut connection, "Keep", None).unwrap();
+    let p2 = create_project(&mut connection, "Trash Me", None).unwrap();
+
+    add_projects_to_plan_on(
+        &mut connection,
+        None,
+        vec![p1.id.clone(), p2.id.clone()],
+        today,
+    )
+    .unwrap();
+
+    let trash_entry = trash_project(&mut connection, &p2.id).unwrap();
+    let plan_while_trashed = get_daily_plan_on(&connection, None, today).unwrap();
+    assert_eq!(plan_while_trashed.items.len(), 1);
+    assert_eq!(plan_while_trashed.items[0].project.project_id, p1.id);
+
+    restore_trash_entry(&mut connection, &trash_entry.id).unwrap();
+    let plan_after_restore = get_daily_plan_on(&connection, None, today).unwrap();
+    assert_eq!(plan_after_restore.items.len(), 2);
+    assert_eq!(plan_after_restore.items[1].project.project_id, p2.id);
+}
+
+#[test]
+fn hard_delete_project_cascades_plan_entries() {
+    let mut connection = test_connection();
+    let today = NaiveDate::from_ymd_opt(2026, 11, 30).unwrap();
+    let p = create_project(&mut connection, "Cascade", None).unwrap();
+    add_projects_to_plan_on(&mut connection, None, vec![p.id.clone()], today).unwrap();
+
+    let trash_entry = trash_project(&mut connection, &p.id).unwrap();
+    permanently_delete_trash_entry(&mut connection, &trash_entry.id).unwrap();
+
+    let remaining: i64 = connection
+        .query_row(
+            "SELECT COUNT(*) FROM daily_plan_entries WHERE project_id=?1",
+            params![p.id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(remaining, 0);
+}
+
+#[test]
+fn reorder_daily_plan_requires_exact_id_set() {
+    let mut connection = test_connection();
+    let today = NaiveDate::from_ymd_opt(2026, 11, 30).unwrap();
+    let p1 = create_project(&mut connection, "First", None).unwrap();
+    let p2 = create_project(&mut connection, "Second", None).unwrap();
+    let p3 = create_project(&mut connection, "Third", None).unwrap();
+
+    add_projects_to_plan_on(
+        &mut connection,
+        None,
+        vec![p1.id.clone(), p2.id.clone()],
+        today,
+    )
+    .unwrap();
+
+    // Subset or extra ID must fail with ReorderMembershipMismatch.
+    assert_eq!(
+        reorder_daily_plan_on(&mut connection, None, vec![p1.id.clone()], today)
+            .unwrap_err()
+            .code,
+        ErrorCode::ReorderMembershipMismatch
+    );
+    assert_eq!(
+        reorder_daily_plan_on(
+            &mut connection,
+            None,
+            vec![p1.id.clone(), p2.id.clone(), p3.id.clone()],
+            today
+        )
+        .unwrap_err()
+        .code,
+        ErrorCode::ReorderMembershipMismatch
+    );
+
+    let reordered = reorder_daily_plan_on(
+        &mut connection,
+        None,
+        vec![p2.id.clone(), p1.id.clone()],
+        today,
+    )
+    .unwrap();
+    assert_eq!(
+        reordered
+            .items
+            .iter()
+            .map(|i| i.project.project_id.as_str())
+            .collect::<Vec<_>>(),
+        vec![p2.id.as_str(), p1.id.as_str()]
+    );
+}
+
+#[test]
+fn carry_over_skips_progressed_terminal_and_already_planned() {
+    let mut connection = test_connection();
+    let yesterday = NaiveDate::from_ymd_opt(2026, 11, 29).unwrap();
+    let today = NaiveDate::from_ymd_opt(2026, 11, 30).unwrap();
+
+    let progressed = create_project(&mut connection, "Progressed Yesterday", None).unwrap();
+    let completed = create_project(&mut connection, "Completed Project", None).unwrap();
+    let already_today = create_project(&mut connection, "Already Planned Today", None).unwrap();
+    let missed_a = create_project(&mut connection, "Missed A", None).unwrap();
+    let missed_b = create_project(&mut connection, "Missed B", None).unwrap();
+
+    // Plan all 5 on yesterday.
+    add_projects_to_plan_on(
+        &mut connection,
+        Some("2026-11-29".into()),
+        vec![
+            progressed.id.clone(),
+            completed.id.clone(),
+            already_today.id.clone(),
+            missed_a.id.clone(),
+            missed_b.id.clone(),
+        ],
+        yesterday,
+    )
+    .unwrap();
+    // Log progress for `progressed` on yesterday.
+    set_project_progress_on(
+        &mut connection,
+        &progressed.id,
+        Some("2026-11-29".into()),
+        true,
+        progressed.version,
+        yesterday,
+    )
+    .unwrap();
+    // Complete `completed` on today.
+    set_project_terminal_on(
+        &mut connection,
+        &completed.id,
+        completed.version,
+        TerminalStatus::Completed,
+        today,
+    )
+    .unwrap();
+    // Already plan `already_today` on today.
+    add_projects_to_plan_on(&mut connection, None, vec![already_today.id.clone()], today).unwrap();
+
+    // Today's plan reports exactly 2 carry-over candidates (missed_a, missed_b).
+    let before = get_daily_plan_on(&connection, None, today).unwrap();
+    assert_eq!(before.carry_over_candidate_count, 2);
+
+    // Invalid date ordering rejected.
+    assert_eq!(
+        carry_over_daily_plan_on(
+            &mut connection,
+            "2026-11-30",
+            Some("2026-11-30".into()),
+            today
+        )
+        .unwrap_err()
+        .code,
+        ErrorCode::InvalidDate
+    );
+    assert_eq!(
+        carry_over_daily_plan_on(
+            &mut connection,
+            "2026-11-28",
+            Some("2026-11-29".into()),
+            today
+        )
+        .unwrap_err()
+        .code,
+        ErrorCode::ScheduleInPast
+    );
+
+    let result = carry_over_daily_plan_on(&mut connection, "2026-11-29", None, today).unwrap();
+    assert_eq!(result.carried_count, 2);
+    assert_eq!(result.plan.carry_over_candidate_count, 0);
+    assert_eq!(
+        result
+            .plan
+            .items
+            .iter()
+            .map(|i| i.project.project_id.as_str())
+            .collect::<Vec<_>>(),
+        vec![
+            already_today.id.as_str(),
+            missed_a.id.as_str(),
+            missed_b.id.as_str(),
+        ]
+    );
+}
+
+#[test]
+fn daily_plan_reports_unplanned_progress_and_overdue_reminders() {
+    let mut connection = test_connection();
+    let yesterday = NaiveDate::from_ymd_opt(2026, 11, 29).unwrap();
+    let today = NaiveDate::from_ymd_opt(2026, 11, 30).unwrap();
+
+    let planned = create_project(&mut connection, "Planned", None).unwrap();
+    let unplanned = create_project(&mut connection, "Unplanned", None).unwrap();
+    add_projects_to_plan_on(&mut connection, None, vec![planned.id.clone()], today).unwrap();
+
+    let planned = set_project_progress_on(
+        &mut connection,
+        &planned.id,
+        None,
+        true,
+        planned.version,
+        today,
+    )
+    .unwrap();
+    set_project_progress_on(
+        &mut connection,
+        &unplanned.id,
+        None,
+        true,
+        unplanned.version,
+        today,
+    )
+    .unwrap();
+
+    create_reminder_on(&mut connection, "Overdue task", "2026-11-29", yesterday).unwrap();
+    create_reminder_on(&mut connection, "Today task", "2026-11-30", today).unwrap();
+
+    let today_plan = get_daily_plan_on(&connection, None, today).unwrap();
+    assert_eq!(today_plan.items.len(), 1);
+    assert!(today_plan.items[0].progressed_on_date);
+    assert_eq!(today_plan.items[0].project_version, planned.version);
+    assert_eq!(today_plan.unplanned_progressed.len(), 1);
+    assert_eq!(today_plan.unplanned_progressed[0].project_id, unplanned.id);
+    assert_eq!(today_plan.reminders.len(), 1);
+    assert_eq!(today_plan.overdue_reminders.len(), 1);
+
+    // Overdue reminders are only returned when viewing today.
+    let tomorrow_plan = get_daily_plan_on(&connection, Some("2026-12-01".into()), today).unwrap();
+    assert!(tomorrow_plan.overdue_reminders.is_empty());
+}
+
+#[test]
+fn backup_roundtrip_v2_includes_plan_entries_and_imports_v1_backup() {
+    let mut connection = test_connection();
+    let today = NaiveDate::from_ymd_opt(2026, 11, 30).unwrap();
+    let p = create_project(&mut connection, "Planned Work", None).unwrap();
+    add_projects_to_plan_on(&mut connection, None, vec![p.id.clone()], today).unwrap();
+    update_app_settings(
+        &mut connection,
+        AppSettingsPatch {
+            default_startup_view: Some("today".into()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+
+    let exported = export_json_backup(&connection, "1.2.0").unwrap();
+    assert_eq!(exported.schema_version, 3);
+    assert_eq!(exported.daily_plan_entries.len(), 1);
+    assert_eq!(exported.settings.default_startup_view, StartupView::Today);
+
+    // Import into a clean DB preserves daily plan entries and StartupView::Today.
+    let mut fresh = test_connection();
+    let result = import_json_backup(&mut fresh, None, exported.clone()).unwrap();
+    assert_eq!(result.plan_entry_count, 1);
+    let plan = get_daily_plan_on(&fresh, None, today).unwrap();
+    assert_eq!(plan.items.len(), 1);
+    assert_eq!(plan.items[0].project.project_id, p.id);
+    assert_eq!(
+        get_app_settings(&fresh).unwrap().default_startup_view,
+        StartupView::Today
+    );
+
+    // Simulate a v1 backup JSON (schemaVersion = 1, no dailyPlanEntries field).
+    let mut v1_value = serde_json::to_value(&exported).unwrap();
+    let obj = v1_value.as_object_mut().unwrap();
+    obj.insert("schemaVersion".into(), serde_json::json!(1));
+    obj.remove("dailyPlanEntries");
+    let v1_snapshot: crate::models::BackupSnapshotDto = serde_json::from_value(v1_value).unwrap();
+
+    let v1_result = import_json_backup(&mut fresh, None, v1_snapshot).unwrap();
+    assert_eq!(v1_result.plan_entry_count, 0);
+    assert!(get_daily_plan_on(&fresh, None, today)
+        .unwrap()
+        .items
+        .is_empty());
+}
+
+#[test]
+fn migration_upgrades_v2_database_to_v3_preserving_data() {
+    let temp_dir = std::env::temp_dir().join(format!("branchtrace-v2-upgrade-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&temp_dir).unwrap();
+    let db_path = temp_dir.join("v2.sqlite3");
+
+    {
+        let conn = Connection::open(&db_path).unwrap();
+        conn.execute_batch("PRAGMA foreign_keys = ON;").unwrap();
+        conn.execute_batch(include_str!("../../migrations/001_initial.sql"))
+            .unwrap();
+        conn.execute_batch(include_str!("../../migrations/002_daily_plan.sql"))
+            .unwrap();
+        let version: i64 = conn
+            .pragma_query_value(None, "user_version", |row| row.get(0))
+            .unwrap();
+        assert_eq!(version, 2);
+        let now = now_utc();
+        conn.execute(
+            "INSERT INTO projects(id,parent_id,title,status,completed_date,sort_order,version,created_at,updated_at) VALUES(?1,NULL,?2,'completed','2026-10-01',1024,0,?3,?3)",
+            params!["p-v2", "Legacy Completed Project", now],
+        )
+        .unwrap();
+    }
+
+    let upgraded = initialize_connection(&db_path).unwrap();
+    let version: i64 = upgraded
+        .pragma_query_value(None, "user_version", |row| row.get(0))
+        .unwrap();
+    assert_eq!(version, 3);
+
+    let record = project_record_by_id(&upgraded, "p-v2", false)
+        .unwrap()
+        .unwrap();
+    assert_eq!(record.archived_at, None);
+    assert!(!record.archive_exempt);
+
+    drop(upgraded);
+    let _ = std::fs::remove_dir_all(&temp_dir);
+}
+
+#[test]
+fn auto_archive_completed_projects_enforces_strict_subtree_safety_and_preserves_calendar_history() {
+    let mut connection = test_connection();
+    let today = NaiveDate::from_ymd_opt(2026, 11, 30).unwrap();
+    let old_date = NaiveDate::from_ymd_opt(2026, 10, 20).unwrap(); // 41 days ago
+    let cutoff_exact = NaiveDate::from_ymd_opt(2026, 10, 31).unwrap(); // 30 days ago
+    let recent_date = NaiveDate::from_ymd_opt(2026, 11, 10).unwrap(); // 20 days ago
+
+    // 1) Standalone old completed root -> eligible
+    let old_root = create_project(&mut connection, "Old Root", None).unwrap();
+    set_project_progress_on(
+        &mut connection,
+        &old_root.id,
+        Some("2026-10-18".into()),
+        true,
+        old_root.version,
+        today,
+    )
+    .unwrap();
+    let old_root = set_project_terminal_on(
+        &mut connection,
+        &old_root.id,
+        old_root.version + 1,
+        TerminalStatus::Completed,
+        old_date,
+    )
+    .unwrap();
+
+    // 2) Active root with old completed subproject + recent completed subproject + old canceled subproject
+    let active_parent = create_project(&mut connection, "Active Parent", None).unwrap();
+    let old_child =
+        create_project(&mut connection, "Old Sub", Some(active_parent.id.clone())).unwrap();
+    let old_child = set_project_terminal_on(
+        &mut connection,
+        &old_child.id,
+        old_child.version,
+        TerminalStatus::Completed,
+        cutoff_exact,
+    )
+    .unwrap();
+    let recent_child = create_project(
+        &mut connection,
+        "Recent Sub",
+        Some(active_parent.id.clone()),
+    )
+    .unwrap();
+    let recent_child = set_project_terminal_on(
+        &mut connection,
+        &recent_child.id,
+        recent_child.version,
+        TerminalStatus::Completed,
+        recent_date,
+    )
+    .unwrap();
+    let old_canceled = create_project(
+        &mut connection,
+        "Old Canceled",
+        Some(active_parent.id.clone()),
+    )
+    .unwrap();
+    let old_canceled = set_project_terminal_on(
+        &mut connection,
+        &old_canceled.id,
+        old_canceled.version,
+        TerminalStatus::Canceled,
+        old_date,
+    )
+    .unwrap();
+
+    // 3) Old completed parent with an active child -> parent is protected
+    let protected_active_parent =
+        create_project(&mut connection, "Old Parent With Active Child", None).unwrap();
+    let protected_active_parent = set_project_terminal_on(
+        &mut connection,
+        &protected_active_parent.id,
+        protected_active_parent.version,
+        TerminalStatus::Completed,
+        old_date,
+    )
+    .unwrap();
+    let active_descendant = create_project(
+        &mut connection,
+        "Still Active Child",
+        Some(protected_active_parent.id.clone()),
+    )
+    .unwrap();
+
+    // 4) Old completed parent with one recent completed child + one old completed child:
+    //    old child archives individually, parent stays protected until recent child ages out.
+    let protected_recent_parent =
+        create_project(&mut connection, "Old Parent With Recent Child", None).unwrap();
+    let protected_recent_parent = set_project_terminal_on(
+        &mut connection,
+        &protected_recent_parent.id,
+        protected_recent_parent.version,
+        TerminalStatus::Completed,
+        old_date,
+    )
+    .unwrap();
+    let child_recent = create_project(
+        &mut connection,
+        "Child Recent",
+        Some(protected_recent_parent.id.clone()),
+    )
+    .unwrap();
+    let child_recent = set_project_terminal_on(
+        &mut connection,
+        &child_recent.id,
+        child_recent.version,
+        TerminalStatus::Completed,
+        recent_date,
+    )
+    .unwrap();
+    let child_old = create_project(
+        &mut connection,
+        "Child Old",
+        Some(protected_recent_parent.id.clone()),
+    )
+    .unwrap();
+    let child_old = set_project_terminal_on(
+        &mut connection,
+        &child_old.id,
+        child_old.version,
+        TerminalStatus::Completed,
+        old_date,
+    )
+    .unwrap();
+
+    // 5) Old completed parent where ALL children are old completed -> whole subtree archives!
+    let full_old_parent = create_project(&mut connection, "Full Old Tree", None).unwrap();
+    let full_old_parent = set_project_terminal_on(
+        &mut connection,
+        &full_old_parent.id,
+        full_old_parent.version,
+        TerminalStatus::Completed,
+        old_date,
+    )
+    .unwrap();
+    let full_old_child = create_project(
+        &mut connection,
+        "Full Old Child",
+        Some(full_old_parent.id.clone()),
+    )
+    .unwrap();
+    let full_old_child = set_project_terminal_on(
+        &mut connection,
+        &full_old_child.id,
+        full_old_child.version,
+        TerminalStatus::Completed,
+        old_date,
+    )
+    .unwrap();
+
+    let preview = preview_auto_archive_completed_on(&connection, 30, today).unwrap();
+    assert_eq!(preview.cutoff_date, "2026-10-31");
+    // Eligible: old_root (root), old_child (sub), child_old (sub), full_old_parent (root), full_old_child (sub)
+    assert_eq!(preview.eligible_project_count, 5);
+    assert_eq!(preview.eligible_root_count, 2);
+    assert_eq!(preview.eligible_subproject_count, 3);
+    // Protected parents: protected_active_parent, protected_recent_parent
+    assert_eq!(preview.protected_parent_count, 2);
+
+    // Retention 0 returns empty preview & archives nothing.
+    let disabled = preview_auto_archive_completed_on(&connection, 0, today).unwrap();
+    assert_eq!(disabled.eligible_project_count, 0);
+
+    let archived = archive_expired_completed_projects_on(&mut connection, 30, today).unwrap();
+    assert_eq!(archived.archived_project_count, 5);
+    assert_eq!(archived.cutoff_date, "2026-10-31");
+
+    let tree = get_project_tree_on(&connection, today).unwrap();
+    let is_archived = |id: &str| {
+        tree.iter()
+            .find(|p| p.id == id)
+            .unwrap()
+            .archived_at
+            .is_some()
+    };
+    assert!(is_archived(&old_root.id));
+    assert!(is_archived(&old_child.id));
+    assert!(is_archived(&child_old.id));
+    assert!(is_archived(&full_old_parent.id));
+    assert!(is_archived(&full_old_child.id));
+
+    assert!(!is_archived(&active_parent.id));
+    assert!(!is_archived(&recent_child.id));
+    assert!(!is_archived(&old_canceled.id));
+    assert!(!is_archived(&protected_active_parent.id));
+    assert!(!is_archived(&active_descendant.id));
+    assert!(!is_archived(&protected_recent_parent.id));
+    assert!(!is_archived(&child_recent.id));
+
+    // Calendar month & range history MUST still include archived projects and their progress logs!
+    let oct = get_month_calendar_on(&connection, "2026-10", today).unwrap();
+    let oct_20 = oct.days.iter().find(|d| d.date == "2026-10-20").unwrap();
+    assert!(oct_20
+        .completed_projects
+        .iter()
+        .any(|p| p.project_id == old_root.id));
+    let oct_18 = oct.days.iter().find(|d| d.date == "2026-10-18").unwrap();
+    assert!(oct_18
+        .progressed_projects
+        .iter()
+        .any(|p| p.project_id == old_root.id));
+
+    // Once child_recent ages past 30 days (on 2026-12-10), both child_recent AND protected_recent_parent archive!
+    let later = NaiveDate::from_ymd_opt(2026, 12, 10).unwrap();
+    let second_pass = archive_expired_completed_projects_on(&mut connection, 30, later).unwrap();
+    assert_eq!(second_pass.archived_project_count, 3); // recent_child, child_recent, protected_recent_parent
+    assert!(
+        project_record_by_id(&connection, &protected_recent_parent.id, false)
+            .unwrap()
+            .unwrap()
+            .archived_at
+            .is_some()
+    );
+}
+
+#[test]
+fn manual_archive_unarchive_exemption_restore_and_invariants() {
+    let mut connection = test_connection();
+    let today = NaiveDate::from_ymd_opt(2026, 11, 30).unwrap();
+    let old_date = NaiveDate::from_ymd_opt(2026, 10, 15).unwrap();
+
+    let parent = create_project(&mut connection, "Parent", None).unwrap();
+    let child = create_project(&mut connection, "Child", Some(parent.id.clone())).unwrap();
+
+    // Active project cannot be archived.
+    assert_eq!(
+        archive_project(&mut connection, &parent.id, parent.version)
+            .unwrap_err()
+            .code,
+        ErrorCode::InvalidStatusTransition
+    );
+
+    // Completed parent with active child cannot be archived manually.
+    let parent = set_project_terminal_on(
+        &mut connection,
+        &parent.id,
+        parent.version,
+        TerminalStatus::Completed,
+        old_date,
+    )
+    .unwrap();
+    assert_eq!(
+        archive_project(&mut connection, &parent.id, parent.version)
+            .unwrap_err()
+            .code,
+        ErrorCode::InvalidStatusTransition
+    );
+
+    // Complete child too -> manual archive of parent cascades to child.
+    let child = set_project_terminal_on(
+        &mut connection,
+        &child.id,
+        child.version,
+        TerminalStatus::Completed,
+        old_date,
+    )
+    .unwrap();
+    let parent = archive_project(&mut connection, &parent.id, parent.version).unwrap();
+    assert!(parent.archived_at.is_some());
+    let child_after = project_record_by_id(&connection, &child.id, false)
+        .unwrap()
+        .unwrap();
+    assert!(child_after.archived_at.is_some());
+
+    // Creating a child under or moving into an archived project is rejected.
+    assert_eq!(
+        create_project(&mut connection, "Blocked Child", Some(parent.id.clone()))
+            .unwrap_err()
+            .code,
+        ErrorCode::InvalidParent
+    );
+    let mover = create_project(&mut connection, "Mover", None).unwrap();
+    assert_eq!(
+        move_project(
+            &mut connection,
+            &mover.id,
+            Some(parent.id.clone()),
+            mover.version
+        )
+        .unwrap_err()
+        .code,
+        ErrorCode::InvalidParent
+    );
+    assert_eq!(
+        move_project(&mut connection, &parent.id, None, parent.version)
+            .unwrap_err()
+            .code,
+        ErrorCode::InvalidStatusTransition
+    );
+
+    // Unarchiving child marks child archive_exempt = true AND unarchives archived parent ancestor.
+    let unarchived_child =
+        unarchive_project(&mut connection, &child.id, child_after.version).unwrap();
+    assert!(unarchived_child.archived_at.is_none());
+    let parent_after_unarchive = project_record_by_id(&connection, &parent.id, false)
+        .unwrap()
+        .unwrap();
+    assert!(parent_after_unarchive.archived_at.is_none());
+    assert!(!parent_after_unarchive.archive_exempt);
+    assert!(
+        project_record_by_id(&connection, &child.id, false)
+            .unwrap()
+            .unwrap()
+            .archive_exempt
+    );
+
+    // Subsequent auto-archive skips BOTH exempt child AND its parent (strict subtree safety)!
+    let preview = preview_auto_archive_completed_on(&connection, 30, today).unwrap();
+    assert_eq!(preview.eligible_project_count, 0);
+    assert_eq!(preview.protected_parent_count, 1);
+    let run = archive_expired_completed_projects_on(&mut connection, 30, today).unwrap();
+    assert_eq!(run.archived_project_count, 0);
+
+    // Restoring to active clears archive_exempt so future completion re-enters auto-archive lifecycle.
+    let active_child =
+        restore_project(&mut connection, &child.id, unarchived_child.version).unwrap();
+    assert_eq!(active_child.status, ItemStatus::Active);
+    assert!(
+        !project_record_by_id(&connection, &child.id, false)
+            .unwrap()
+            .unwrap()
+            .archive_exempt
+    );
+    let recompleted = set_project_terminal_on(
+        &mut connection,
+        &child.id,
+        active_child.version,
+        TerminalStatus::Completed,
+        today,
+    )
+    .unwrap();
+    let _ = update_project_terminal_date_on(
+        &mut connection,
+        &child.id,
+        "2026-10-15",
+        recompleted.version,
+        today,
+    )
+    .unwrap();
+    let eligible_again = preview_auto_archive_completed_on(&connection, 30, today).unwrap();
+    assert_eq!(eligible_again.eligible_project_count, 2);
+}
+
+#[test]
+fn reorder_siblings_and_trash_restore_respect_archived_projects() {
+    let mut connection = test_connection();
+    let old_date = NaiveDate::from_ymd_opt(2026, 10, 1).unwrap();
+
+    let a = create_project(&mut connection, "Alpha", None).unwrap();
+    let b = create_project(&mut connection, "Beta Archived", None).unwrap();
+    let c = create_project(&mut connection, "Gamma", None).unwrap();
+
+    let b = set_project_terminal_on(
+        &mut connection,
+        &b.id,
+        b.version,
+        TerminalStatus::Completed,
+        old_date,
+    )
+    .unwrap();
+    let _b = archive_project(&mut connection, &b.id, b.version).unwrap();
+
+    // Reordering visible siblings [c, a] succeeds even though archived sibling `b` exists at the same level.
+    let reordered =
+        reorder_project_siblings(&mut connection, None, vec![c.id.clone(), a.id.clone()]).unwrap();
+    assert_eq!(reordered.len(), 2);
+    assert_eq!(reordered[0].id, c.id);
+    assert_eq!(reordered[1].id, a.id);
+
+    // Trashing a child, archiving its completed parent, then restoring child from Trash unarchives the parent.
+    let parent = create_project(&mut connection, "Parent Done", None).unwrap();
+    let child = create_project(&mut connection, "Child Trashed", Some(parent.id.clone())).unwrap();
+    let trash_entry = trash_project(&mut connection, &child.id).unwrap();
+    let parent = set_project_terminal_on(
+        &mut connection,
+        &parent.id,
+        parent.version,
+        TerminalStatus::Completed,
+        old_date,
+    )
+    .unwrap();
+    let parent = archive_project(&mut connection, &parent.id, parent.version).unwrap();
+    assert!(parent.archived_at.is_some());
+
+    restore_trash_entry(&mut connection, &trash_entry.id).unwrap();
+    let parent_after = project_record_by_id(&connection, &parent.id, false)
+        .unwrap()
+        .unwrap();
+    assert!(parent_after.archived_at.is_none());
+}
+
+#[test]
+fn time_zone_validation_dateline_today_dst_and_backup_stamp() {
+    assert_eq!(validate_time_zone("system").unwrap(), "system");
+    assert_eq!(validate_time_zone("UTC").unwrap(), "UTC");
+    assert_eq!(
+        validate_time_zone("Asia/Shanghai").unwrap(),
+        "Asia/Shanghai"
+    );
+    assert_eq!(
+        validate_time_zone("America/Los_Angeles").unwrap(),
+        "America/Los_Angeles"
+    );
+    assert_eq!(
+        validate_time_zone("Not/A_Real_Zone").unwrap_err().code,
+        ErrorCode::InvalidInput
+    );
+    assert_eq!(
+        validate_time_zone("   ").unwrap_err().code,
+        ErrorCode::InvalidInput
+    );
+
+    assert_eq!(format_offset_label(0), "UTC");
+    assert_eq!(format_offset_label(8 * 3600), "UTC+8");
+    assert_eq!(format_offset_label(-7 * 3600), "UTC-7");
+    assert_eq!(format_offset_label(5 * 3600 + 30 * 60), "UTC+5:30");
+
+    // 2026-06-15T22:30:00Z -> 2026-06-15 15:30 PDT (UTC-7) in Los Angeles, 2026-06-16 06:30 CST (UTC+8) in Shanghai.
+    let summer_utc = chrono::DateTime::parse_from_rfc3339("2026-06-15T22:30:00Z")
+        .unwrap()
+        .with_timezone(&Utc);
+    assert_eq!(
+        today_in_time_zone_at("America/Los_Angeles", summer_utc),
+        NaiveDate::from_ymd_opt(2026, 6, 15).unwrap()
+    );
+    assert_eq!(
+        today_in_time_zone_at("Asia/Shanghai", summer_utc),
+        NaiveDate::from_ymd_opt(2026, 6, 16).unwrap()
+    );
+    assert_eq!(
+        format_backup_stamp_in_tz("Asia/Shanghai", summer_utc),
+        "20260616-063000"
+    );
+    let la_summer = clock_context_for_at(WeekStartDay::Monday, "America/Los_Angeles", summer_utc);
+    assert_eq!(la_summer.today, "2026-06-15");
+    assert_eq!(la_summer.time_zone_id, "America/Los_Angeles");
+    assert_eq!(la_summer.time_zone_offset, "UTC-7");
+    assert_eq!(la_summer.configured_time_zone, "America/Los_Angeles");
+
+    // Winter DST check: 2026-01-15T22:30:00Z -> America/Los_Angeles is PST (UTC-8).
+    let winter_utc = chrono::DateTime::parse_from_rfc3339("2026-01-15T22:30:00Z")
+        .unwrap()
+        .with_timezone(&Utc);
+    let la_winter = clock_context_for_at(WeekStartDay::Monday, "America/Los_Angeles", winter_utc);
+    assert_eq!(la_winter.time_zone_offset, "UTC-8");
+}
+
+#[test]
+fn configured_time_zone_drives_app_today_and_validation() {
+    let mut connection = test_connection();
+    update_app_settings(
+        &mut connection,
+        AppSettingsPatch {
+            time_zone: Some("Pacific/Kiritimati".into()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let expected_today = today_in_time_zone_at("Pacific/Kiritimati", Utc::now());
+    assert_eq!(app_today(&connection), expected_today);
+
+    // Invalid time zone patch fails cleanly without changing stored setting.
+    assert_eq!(
+        update_app_settings(
+            &mut connection,
+            AppSettingsPatch {
+                time_zone: Some("Mars/Olympus_Mons".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap_err()
+        .code,
+        ErrorCode::InvalidInput
+    );
+    assert_eq!(
+        get_app_settings(&connection).unwrap().time_zone,
+        "Pacific/Kiritimati"
+    );
+}
+
+#[test]
+fn backup_v3_roundtrip_preserves_archive_and_timezone_and_imports_v2_backup() {
+    let mut connection = test_connection();
+    let old_date = NaiveDate::from_ymd_opt(2026, 10, 10).unwrap();
+    let p_archived = create_project(&mut connection, "Archived Done", None).unwrap();
+    let p_archived = set_project_terminal_on(
+        &mut connection,
+        &p_archived.id,
+        p_archived.version,
+        TerminalStatus::Completed,
+        old_date,
+    )
+    .unwrap();
+    let p_archived = archive_project(&mut connection, &p_archived.id, p_archived.version).unwrap();
+
+    let p_exempt = create_project(&mut connection, "Unarchived Exempt", None).unwrap();
+    let p_exempt = set_project_terminal_on(
+        &mut connection,
+        &p_exempt.id,
+        p_exempt.version,
+        TerminalStatus::Completed,
+        old_date,
+    )
+    .unwrap();
+    let p_exempt = archive_project(&mut connection, &p_exempt.id, p_exempt.version).unwrap();
+    let _p_exempt = unarchive_project(&mut connection, &p_exempt.id, p_exempt.version).unwrap();
+
+    update_app_settings(
+        &mut connection,
+        AppSettingsPatch {
+            time_zone: Some("Asia/Tokyo".into()),
+            completed_project_auto_archive_days: Some(90),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+
+    let exported = export_json_backup(&connection, "1.3.0").unwrap();
+    assert_eq!(exported.schema_version, 3);
+    assert_eq!(exported.settings.time_zone, "Asia/Tokyo");
+    assert_eq!(exported.settings.completed_project_auto_archive_days, 90);
+
+    let mut fresh = test_connection();
+    import_json_backup(&mut fresh, None, exported.clone()).unwrap();
+    let restored_archived = project_record_by_id(&fresh, &p_archived.id, false)
+        .unwrap()
+        .unwrap();
+    assert!(restored_archived.archived_at.is_some());
+    assert!(!restored_archived.archive_exempt);
+    let restored_exempt = project_record_by_id(&fresh, &p_exempt.id, false)
+        .unwrap()
+        .unwrap();
+    assert!(restored_exempt.archived_at.is_none());
+    assert!(restored_exempt.archive_exempt);
+    let restored_settings = get_app_settings(&fresh).unwrap();
+    assert_eq!(restored_settings.time_zone, "Asia/Tokyo");
+    assert_eq!(restored_settings.completed_project_auto_archive_days, 90);
+    assert_eq!(
+        get_storage_info(&fresh, None)
+            .unwrap()
+            .archived_project_count,
+        1
+    );
+
+    // Reject backup with invalid archive invariant (active project carrying archivedAt).
+    let mut bad = exported.clone();
+    bad.projects[0].status = ItemStatus::Active;
+    bad.projects[0].completed_date = None;
+    bad.projects[0].archived_at = Some(now_utc());
+    assert_eq!(
+        import_json_backup(&mut fresh, None, bad).unwrap_err().code,
+        ErrorCode::InvalidInput
+    );
+
+    // Simulate a legacy v2 backup JSON missing archivedAt, archiveExempt, timeZone, completedProjectAutoArchiveDays.
+    let mut v2_value = serde_json::to_value(&exported).unwrap();
+    let obj = v2_value.as_object_mut().unwrap();
+    obj.insert("schemaVersion".into(), serde_json::json!(2));
+    for proj in obj
+        .get_mut("projects")
+        .unwrap()
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+    {
+        let p_obj = proj.as_object_mut().unwrap();
+        p_obj.remove("archivedAt");
+        p_obj.remove("archiveExempt");
+    }
+    let s_obj = obj.get_mut("settings").unwrap().as_object_mut().unwrap();
+    s_obj.remove("timeZone");
+    s_obj.remove("completedProjectAutoArchiveDays");
+    let v2_snapshot: crate::models::BackupSnapshotDto = serde_json::from_value(v2_value).unwrap();
+    import_json_backup(&mut fresh, None, v2_snapshot).unwrap();
+    let v2_settings = get_app_settings(&fresh).unwrap();
+    assert_eq!(v2_settings.time_zone, "system");
+    assert_eq!(v2_settings.completed_project_auto_archive_days, 30);
 }
 
 fn test_connection() -> Connection {

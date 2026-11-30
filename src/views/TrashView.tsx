@@ -4,6 +4,7 @@ import { BranchNodeIcon, ReminderIcon } from '../components/icons'
 import { ConfirmDialog, EmptyState, SegmentedControl } from '../components/ui'
 import type { ActionRunner } from '../components/ui'
 import { TRASH_KEYS } from '../query-keys'
+import { useAppSettingsContext } from '../SettingsContext'
 import type { TrashEntryDto } from '../types'
 import { formatTrashTimestamp } from '../ui-format'
 
@@ -45,8 +46,9 @@ export function TrashView({
 }
 
 function TrashRow({ entry, pending, onAction }: { entry: TrashEntryDto; pending: boolean; onAction: ActionRunner }) {
+  const { settings } = useAppSettingsContext()
   const [confirmDelete, setConfirmDelete] = useState(false)
-  const deletedTime = formatTrashTimestamp(entry.deletedAt)
+  const deletedTime = formatTrashTimestamp(entry.deletedAt, settings.dateFormat, settings.timeZone)
   return <>
     <div className={`trash-row ${pending ? 'is-pending' : ''}`}>
       <span className="trash-kind-icon" aria-hidden="true">{entry.kind === 'project' ? <BranchNodeIcon size={16} /> : <ReminderIcon size={16} />}</span>

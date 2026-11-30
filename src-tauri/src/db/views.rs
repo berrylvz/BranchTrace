@@ -2,11 +2,12 @@ use super::repo::{
     load_progress_map, load_project_records, load_reminder_records, project_parent_paths,
     reminder_dto, tree_order, ProgressMap,
 };
-use super::support::{date_string, local_today, parse_date, parse_month};
+use super::settings::get_week_start_day;
+use super::support::{app_today, date_string, parse_date, parse_month};
 use crate::models::{
     ApiError, DailyDayDto, DailyRangeDto, DailyWeekDto, ErrorCode, ItemStatus, MonthCalendarDto,
     MonthDayDto, ProjectDailyItem, ProjectRecord, ReminderDailyItem, ReminderDisplayType,
-    ReminderRecord,
+    ReminderRecord, WeekStartDay,
 };
 use chrono::{Datelike, Duration, NaiveDate};
 use rusqlite::Connection;
@@ -14,9 +15,14 @@ use std::collections::HashMap;
 
 pub(super) const MAX_DAILY_RANGE_DAYS: i64 = 30;
 
-trait DayReminderBuckets {
+pub(super) trait DayReminderBuckets {
     fn planned_mut(&mut self) -> &mut Vec<ReminderDailyItem>;
     fn cross_day_completed_mut(&mut self) -> &mut Vec<ReminderDailyItem>;
+}
+
+trait DayProjectBuckets {
+    fn completed_projects_mut(&mut self) -> &mut Vec<ProjectDailyItem>;
+    fn progressed_projects_mut(&mut self) -> &mut Vec<ProjectDailyItem>;
 }
 
 impl DayReminderBuckets for DailyDayDto {
@@ -29,6 +35,16 @@ impl DayReminderBuckets for DailyDayDto {
     }
 }
 
+impl DayProjectBuckets for DailyDayDto {
+    fn completed_projects_mut(&mut self) -> &mut Vec<ProjectDailyItem> {
+        &mut self.completed_projects
+    }
+
+    fn progressed_projects_mut(&mut self) -> &mut Vec<ProjectDailyItem> {
+        &mut self.progressed_projects
+    }
+}
+
 impl DayReminderBuckets for MonthDayDto {
     fn planned_mut(&mut self) -> &mut Vec<ReminderDailyItem> {
         &mut self.planned_reminders
@@ -36,6 +52,16 @@ impl DayReminderBuckets for MonthDayDto {
 
     fn cross_day_completed_mut(&mut self) -> &mut Vec<ReminderDailyItem> {
         &mut self.cross_day_completed_reminders
+    }
+}
+
+impl DayProjectBuckets for MonthDayDto {
+    fn completed_projects_mut(&mut self) -> &mut Vec<ProjectDailyItem> {
+        &mut self.completed_projects
+    }
+
+    fn progressed_projects_mut(&mut self) -> &mut Vec<ProjectDailyItem> {
+        &mut self.progressed_projects
     }
 }
 
@@ -102,6 +128,7 @@ fn build_range_dates(start_date: &str, end_date: &str) -> Result<Vec<String>, Ap
 
 fn build_month_grid(
     month: &str,
+    week_start_day: WeekStartDay,
 ) -> Result<
     (
         NaiveDate,
@@ -121,15 +148,21 @@ fn build_month_grid(
     let last_day = next_month_first
         .checked_sub_signed(Duration::days(1))
         .ok_or_else(month_range_error)?;
+    let (leading_days, trailing_days) = match week_start_day {
+        WeekStartDay::Monday => (
+            first_day.weekday().num_days_from_monday() as i64,
+            (6 - last_day.weekday().num_days_from_monday()) as i64,
+        ),
+        WeekStartDay::Sunday => (
+            first_day.weekday().num_days_from_sunday() as i64,
+            (6 - last_day.weekday().num_days_from_sunday()) as i64,
+        ),
+    };
     let grid_start = first_day
-        .checked_sub_signed(Duration::days(
-            first_day.weekday().num_days_from_monday() as i64
-        ))
+        .checked_sub_signed(Duration::days(leading_days))
         .ok_or_else(month_range_error)?;
     let grid_end = last_day
-        .checked_add_signed(Duration::days(
-            (6 - last_day.weekday().num_days_from_monday()) as i64,
-        ))
+        .checked_add_signed(Duration::days(trailing_days))
         .ok_or_else(month_range_error)?;
 
     let total_days = (grid_end - grid_start).num_days() + 1;
@@ -146,6 +179,8 @@ fn build_month_grid(
             date: iso,
             completed_project_count: 0,
             progressed_project_count: 0,
+            completed_projects: Vec::new(),
+            progressed_projects: Vec::new(),
             planned_reminders: Vec::new(),
             cross_day_completed_reminders: Vec::new(),
         });
@@ -153,7 +188,7 @@ fn build_month_grid(
     Ok((grid_start, grid_end, days, day_indexes))
 }
 
-fn make_project_daily_item(
+pub(super) fn make_project_daily_item(
     record: &ProjectRecord,
     paths: &HashMap<String, Vec<String>>,
     progressed_same_day: Option<bool>,
@@ -168,8 +203,8 @@ fn make_project_daily_item(
     }
 }
 
-fn populate_range_projects(
-    days: &mut [DailyDayDto],
+fn populate_day_projects<D: DayProjectBuckets>(
+    days: &mut [D],
     day_indexes: &HashMap<String, usize>,
     ordered_records: &[ProjectRecord],
     progress: &ProgressMap,
@@ -184,11 +219,9 @@ fn populate_range_projects(
                 .and_then(|date| day_indexes.get(date))
             {
                 let item = make_project_daily_item(record, paths, Some(false));
-                completed_positions.insert(
-                    (index, record.id.as_str()),
-                    days[index].completed_projects.len(),
-                );
-                days[index].completed_projects.push(item);
+                let completed = days[index].completed_projects_mut();
+                completed_positions.insert((index, record.id.as_str()), completed.len());
+                completed.push(item);
             }
         }
         let Some(project_dates) = progress.get(&record.id) else {
@@ -199,46 +232,17 @@ fn populate_range_projects(
                 continue;
             };
             if let Some(&position) = completed_positions.get(&(index, record.id.as_str())) {
-                days[index].completed_projects[position].progressed_same_day = Some(true);
+                days[index].completed_projects_mut()[position].progressed_same_day = Some(true);
             } else {
                 days[index]
-                    .progressed_projects
+                    .progressed_projects_mut()
                     .push(make_project_daily_item(record, paths, None));
             }
         }
     }
 }
 
-fn populate_month_projects(
-    days: &mut [MonthDayDto],
-    day_indexes: &HashMap<String, usize>,
-    records: &[ProjectRecord],
-    progress: &ProgressMap,
-) {
-    for record in records {
-        let completed_on = if record.status == ItemStatus::Completed {
-            record.completed_date.as_deref()
-        } else {
-            None
-        };
-        if let Some(&index) = completed_on.and_then(|date| day_indexes.get(date)) {
-            days[index].completed_project_count += 1;
-        }
-        let Some(project_dates) = progress.get(&record.id) else {
-            continue;
-        };
-        for progress_date in project_dates {
-            if completed_on == Some(progress_date.as_str()) {
-                continue;
-            }
-            if let Some(&index) = day_indexes.get(progress_date) {
-                days[index].progressed_project_count += 1;
-            }
-        }
-    }
-}
-
-fn bucket_reminders<D: DayReminderBuckets>(
+pub(super) fn bucket_reminders<D: DayReminderBuckets>(
     days: &mut [D],
     reminders: Vec<ReminderRecord>,
     today_str: &str,
@@ -283,11 +287,11 @@ fn bucket_reminders<D: DayReminderBuckets>(
     overdue
 }
 
-fn sort_project_daily_items(items: &mut [ProjectDailyItem]) {
+pub(super) fn sort_project_daily_items(items: &mut [ProjectDailyItem]) {
     items.sort_by(|a, b| a.title.cmp(&b.title).then(a.project_id.cmp(&b.project_id)));
 }
 
-fn sort_planned_reminders(items: &mut [ReminderDailyItem]) {
+pub(super) fn sort_planned_reminders(items: &mut [ReminderDailyItem]) {
     items.sort_by(|a, b| {
         a.reminder
             .sort_order
@@ -296,7 +300,7 @@ fn sort_planned_reminders(items: &mut [ReminderDailyItem]) {
     });
 }
 
-fn sort_overdue_reminders(items: &mut [ReminderDailyItem]) {
+pub(super) fn sort_overdue_reminders(items: &mut [ReminderDailyItem]) {
     items.sort_by(|a, b| {
         a.reminder
             .scheduled_date
@@ -306,7 +310,7 @@ fn sort_overdue_reminders(items: &mut [ReminderDailyItem]) {
     });
 }
 
-fn sort_cross_day_completed_reminders(items: &mut [ReminderDailyItem]) {
+pub(super) fn sort_cross_day_completed_reminders(items: &mut [ReminderDailyItem]) {
     items.sort_by(|a, b| {
         a.reminder
             .completed_action_at
@@ -344,7 +348,7 @@ fn build_daily_days_on(
         .collect();
     let today_index = day_indexes.get(&today_str).copied();
 
-    populate_range_projects(&mut days, &day_indexes, &ordered_records, &progress, &paths);
+    populate_day_projects(&mut days, &day_indexes, &ordered_records, &progress, &paths);
 
     let reminders = load_reminder_records(connection)?;
     let mut overdue = bucket_reminders(&mut days, reminders, &today_str, &day_indexes);
@@ -384,7 +388,7 @@ pub(crate) fn get_daily_week(
     connection: &Connection,
     week_start: &str,
 ) -> Result<DailyWeekDto, ApiError> {
-    get_daily_week_on(connection, week_start, local_today())
+    get_daily_week_on(connection, week_start, app_today(connection))
 }
 
 pub(super) fn get_daily_range_on(
@@ -410,7 +414,7 @@ pub(crate) fn get_daily_range(
     start_date: &str,
     end_date: &str,
 ) -> Result<DailyRangeDto, ApiError> {
-    get_daily_range_on(connection, start_date, end_date, local_today())
+    get_daily_range_on(connection, start_date, end_date, app_today(connection))
 }
 
 pub(super) fn get_month_calendar_on(
@@ -418,16 +422,24 @@ pub(super) fn get_month_calendar_on(
     month: &str,
     today: NaiveDate,
 ) -> Result<MonthCalendarDto, ApiError> {
-    let (grid_start, grid_end, mut days, day_indexes) = build_month_grid(month)?;
+    let week_start_day = get_week_start_day(connection)?;
+    let (grid_start, grid_end, mut days, day_indexes) = build_month_grid(month, week_start_day)?;
     let records = load_project_records(connection, false)?;
+    let ordered_records = tree_order(&records);
     let progress = load_progress_map(connection)?;
-    populate_month_projects(&mut days, &day_indexes, &records, &progress);
+    let paths = project_parent_paths(&records)?;
+    populate_day_projects(&mut days, &day_indexes, &ordered_records, &progress, &paths);
 
     let today_str = date_string(today);
     let reminders = load_reminder_records(connection)?;
     let mut overdue_reminders = bucket_reminders(&mut days, reminders, &today_str, &day_indexes);
 
     for day in &mut days {
+        sort_project_daily_items(&mut day.completed_projects);
+        sort_project_daily_items(&mut day.progressed_projects);
+        apply_short_ids(&mut day.completed_projects, &mut day.progressed_projects);
+        day.completed_project_count = day.completed_projects.len() as i64;
+        day.progressed_project_count = day.progressed_projects.len() as i64;
         sort_planned_reminders(&mut day.planned_reminders);
         sort_cross_day_completed_reminders(&mut day.cross_day_completed_reminders);
     }
@@ -447,21 +459,18 @@ pub(crate) fn get_month_calendar(
     connection: &Connection,
     month: &str,
 ) -> Result<MonthCalendarDto, ApiError> {
-    get_month_calendar_on(connection, month, local_today())
+    get_month_calendar_on(connection, month, app_today(connection))
 }
 
-pub(super) fn apply_short_ids(
-    completed: &mut [ProjectDailyItem],
-    progressed: &mut [ProjectDailyItem],
-) {
+pub(super) fn apply_short_ids_refs(items: &mut [&mut ProjectDailyItem]) {
     let mut groups: HashMap<(Vec<String>, String), Vec<String>> = HashMap::new();
-    for item in completed.iter().chain(progressed.iter()) {
+    for item in items.iter() {
         groups
             .entry((item.parent_path.clone(), item.title.clone()))
             .or_default()
             .push(item.project_id.clone());
     }
-    for item in completed.iter_mut().chain(progressed.iter_mut()) {
+    for item in items.iter_mut() {
         let key = (item.parent_path.clone(), item.title.clone());
         let Some(ids) = groups.get(&key) else {
             continue;
@@ -484,4 +493,13 @@ pub(super) fn apply_short_ids(
         }
         item.short_id = Some(chosen);
     }
+}
+
+pub(super) fn apply_short_ids(
+    completed: &mut [ProjectDailyItem],
+    progressed: &mut [ProjectDailyItem],
+) {
+    let mut refs: Vec<&mut ProjectDailyItem> =
+        completed.iter_mut().chain(progressed.iter_mut()).collect();
+    apply_short_ids_refs(&mut refs);
 }

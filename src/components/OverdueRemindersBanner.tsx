@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { computeOverdueStripLayout } from '../monthly-layout'
+import { useAppSettingsContext } from '../SettingsContext'
 import type { ISODate, ReminderDailyItem } from '../types'
 import { MonthReminderRow } from './DayDetailPanel'
 import { ChevronDownIcon, ClockAlertIcon } from './icons'
@@ -18,10 +19,15 @@ export function OverdueRemindersBanner({
   onSelectDate: (date: ISODate) => void
   onAction: ActionRunner
 }) {
-  const [expanded, setExpanded] = useState(false)
+  const { settings } = useAppSettingsContext()
+  const [expanded, setExpanded] = useState(() => settings.overdueBannerDefaultExpanded)
   const [stripWidth, setStripWidth] = useState(0)
   const stripRef = useRef<HTMLDivElement>(null)
   const overdueCount = overdueReminders.length
+
+  useEffect(() => {
+    setExpanded(settings.overdueBannerDefaultExpanded)
+  }, [settings.overdueBannerDefaultExpanded])
 
   useEffect(() => {
     if (overdueCount === 0) setExpanded(false)

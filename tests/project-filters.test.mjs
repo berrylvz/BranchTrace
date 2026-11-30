@@ -3,6 +3,7 @@ import test from 'node:test'
 import {
   buildActivityTimeline,
   buildProgressDatesMapFromWeeks,
+  canArchiveProject,
   collectAncestorIds,
   filterProjectTree,
   isProjectInactive,
@@ -15,12 +16,14 @@ const makeProject = (overrides) => ({
   status: 'active',
   completedDate: null,
   canceledDate: null,
+  archivedAt: null,
   sortOrder: 1024,
   version: 0,
   isExpanded: true,
   recentProgressDates: [],
   progressCount: 0,
   progressedToday: false,
+  plannedToday: false,
   ...overrides,
 })
 
@@ -117,4 +120,72 @@ test('buildActivityTimeline merges week cache and recentProgressDates with binar
   assert.equal(cells.find((c) => c.date === '2026-11-23')?.isCompletedDay, true)
   assert.equal(cells.find((c) => c.date === '2026-11-19')?.hasProgress, false)
   assert.equal(cells.find((c) => c.date === '2026-11-17'), undefined)
+})
+
+test('filterProjectTree planned-today filter matches planned projects and preserves ancestors', () => {
+  const root = makeProject({ id: 'root', title: 'Platform', plannedToday: false })
+  const child = makeProject({ id: 'child', parentId: 'root', title: 'Daily Plan', plannedToday: true })
+  const other = makeProject({ id: 'other', title: 'Other', plannedToday: false })
+
+  const filtered = filterProjectTree([root, child, other], {
+    query: '',
+    filter: 'planned-today',
+    today: '2026-11-30',
+    inactiveDays: 14,
+  })
+  assert.equal(filtered.isFiltered, true)
+  assert.equal(filtered.directMatchCount, 1)
+  assert.deepEqual(filtered.filteredProjects.map((p) => p.id), ['root', 'child'])
+  assert.ok(filtered.ancestorIds.has('root'))
+})
+
+test('filterProjectTree hides archived projects by default, reveals them under archived filter with ancestor context, and tracks archived search matches', () => {
+  const root = makeProject({ id: 'root', title: 'Platform', status: 'active' })
+  const archivedSub = makeProject({
+    id: 'arch-sub',
+    parentId: 'root',
+    title: 'Legacy API Spec',
+    status: 'completed',
+    completedDate: '2026-10-01',
+    archivedAt: '2026-11-30T00:00:00Z',
+  })
+  const activeSub = makeProject({ id: 'active-sub', parentId: 'root', title: 'Active API Work' })
+  const archivedRoot = makeProject({
+    id: 'arch-root',
+    title: 'Old Launch',
+    status: 'completed',
+    completedDate: '2026-09-15',
+    archivedAt: '2026-11-30T00:00:00Z',
+  })
+  const all = [root, archivedSub, activeSub, archivedRoot]
+
+  // Default filter excludes archived nodes
+  const def = filterProjectTree(all, { query: '', filter: 'all', today: '2026-11-30', inactiveDays: 14 })
+  assert.equal(def.isFiltered, false)
+  assert.equal(def.nonArchivedCount, 2)
+  assert.equal(def.archivedCount, 2)
+  assert.deepEqual(def.filteredProjects.map((p) => p.id), ['root', 'active-sub'])
+
+  // Search under non-archived filter surfaces archivedMatchCount
+  const search = filterProjectTree(all, { query: 'api', filter: 'all', today: '2026-11-30', inactiveDays: 14 })
+  assert.equal(search.directMatchCount, 1)
+  assert.equal(search.archivedMatchCount, 1)
+  assert.deepEqual(search.filteredProjects.map((p) => p.id), ['root', 'active-sub'])
+
+  // Archived filter shows archived projects + non-archived ancestor context
+  const archivedView = filterProjectTree(all, { query: '', filter: 'archived', today: '2026-11-30', inactiveDays: 14 })
+  assert.equal(archivedView.isFiltered, true)
+  assert.equal(archivedView.directMatchCount, 2)
+  assert.equal(archivedView.archivedMatchCount, 0)
+  assert.deepEqual(archivedView.filteredProjects.map((p) => p.id), ['root', 'arch-sub', 'arch-root'])
+  assert.ok(archivedView.ancestorIds.has('root'))
+  assert.ok(archivedView.tempExpandedIds.has('root'))
+
+  // canArchiveProject enforces strict subtree eligibility
+  const doneParent = makeProject({ id: 'dp', status: 'completed', completedDate: '2026-10-01' })
+  const activeChild = makeProject({ id: 'ac', parentId: 'dp', status: 'active' })
+  const doneChild = makeProject({ id: 'dc', parentId: 'dp', status: 'completed', completedDate: '2026-10-05' })
+  assert.equal(canArchiveProject(doneParent, [doneParent, activeChild]), false)
+  assert.equal(canArchiveProject(doneParent, [doneParent, doneChild]), true)
+  assert.equal(canArchiveProject(archivedRoot, [archivedRoot]), false)
 })

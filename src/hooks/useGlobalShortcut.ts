@@ -3,6 +3,7 @@ import { isEditableElement } from '../components/ui'
 
 export interface GlobalShortcutOptions {
   allowModifiers?: boolean
+  enabled?: boolean
 }
 
 export function useGlobalShortcut(
@@ -12,8 +13,10 @@ export function useGlobalShortcut(
   const handlerRef = useRef(handler)
   handlerRef.current = handler
   const allowModifiers = options?.allowModifiers ?? false
+  const enabled = options?.enabled ?? true
 
   useEffect(() => {
+    if (!enabled) return
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.isComposing) return
       if (!allowModifiers && (event.ctrlKey || event.metaKey || event.altKey)) return
@@ -24,12 +27,13 @@ export function useGlobalShortcut(
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [allowModifiers])
+  }, [allowModifiers, enabled])
 }
 
 export function usePeriodNavigationShortcuts(
   onStep: (delta: number) => void,
   onToday: () => void,
+  options?: { enabled?: boolean },
 ) {
   useGlobalShortcut((event) => {
     if (event.key === 'ArrowLeft' || event.key === '[') {
@@ -42,5 +46,5 @@ export function usePeriodNavigationShortcuts(
       event.preventDefault()
       onToday()
     }
-  })
+  }, { enabled: options?.enabled ?? true })
 }

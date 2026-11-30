@@ -1,15 +1,34 @@
 import { createApiError } from '../api-error.ts'
-import type { ProjectDto, ReminderDto, ThemeMode, TrashEntryDto } from '../types'
-import { todayIsoDate } from '../ui-format.ts'
+import { DEFAULT_APP_SETTINGS, sanitizeAppSettings } from '../preferences.ts'
+import { todayInTimeZone } from '../timezones.ts'
+import type { AppSettings, ISODate, ProjectDto, ReminderDto, ThemeMode, TrashEntryDto } from '../types'
 import { createDemoMockState } from './demo.ts'
+
+export interface MockPlanEntry {
+  projectId: string
+  sortOrder: number
+  createdAt: string
+}
 
 export interface MockState {
   projects: ProjectDto[]
   progress: Record<string, string[]>
+  dailyPlans?: Record<string, MockPlanEntry[]>
   reminders: ReminderDto[]
   trash: TrashEntryDto[]
   trashBatches?: Record<string, string[]>
+  archiveExemptIds?: string[]
   themeMode: ThemeMode
+  settings?: AppSettings
+}
+
+export function resolveMockSettings(state: MockState): AppSettings {
+  if (state.settings) return sanitizeAppSettings(state.settings)
+  return sanitizeAppSettings({ ...DEFAULT_APP_SETTINGS, themeMode: state.themeMode })
+}
+
+export function mockToday(state: MockState): ISODate {
+  return todayInTimeZone(resolveMockSettings(state).timeZone)
 }
 
 export interface MockStore {
@@ -135,13 +154,42 @@ export function sortedDates(dates: string[] | undefined): string[] {
 
 export function projectDto(project: ProjectDto, state: MockState): ProjectDto {
   const progress = sortedDates(state.progress[project.id])
-  const today = todayIsoDate()
+  const today = mockToday(state)
+  const todayPlan = state.dailyPlans?.[today] ?? []
   return {
     ...project,
+    archivedAt: project.archivedAt ?? null,
     recentProgressDates: progress.slice(-3),
     progressCount: progress.length,
     progressedToday: progress.includes(today),
+    plannedToday: todayPlan.some((entry) => entry.projectId === project.id),
   }
+}
+
+export function unarchiveArchivedAncestorsInProjects(
+  projects: ProjectDto[],
+  projectId: string,
+  trashedIds: ReadonlySet<string>,
+): ProjectDto[] {
+  const byId = new Map(projects.map((item) => [item.id, item]))
+  const toUnarchive = new Set<string>()
+  const visited = new Set<string>([projectId])
+  let parentId = byId.get(projectId)?.parentId ?? null
+  while (parentId && !visited.has(parentId)) {
+    visited.add(parentId)
+    const parent = byId.get(parentId)
+    if (!parent || trashedIds.has(parent.id)) break
+    if (parent.archivedAt) {
+      toUnarchive.add(parent.id)
+    }
+    parentId = parent.parentId
+  }
+  if (toUnarchive.size === 0) return projects
+  return projects.map((item) => (
+    toUnarchive.has(item.id)
+      ? { ...item, archivedAt: null, version: item.version + 1 }
+      : item
+  ))
 }
 
 export function projectIsTrashed(project: ProjectDto, state: MockState): boolean {

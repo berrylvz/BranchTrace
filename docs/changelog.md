@@ -4,6 +4,48 @@
 
 ---
 
+## Unreleased（已完成项目自动归档与 IANA 时区支持）
+
+### 1. 已完成(子)项目自动归档清理（保留日历历史）
+
+- 新增项目归档机制（`projects.archived_at` 与 `projects.archive_exempt`），将超期已完成项目与子项目从默认 `Projects` 项目树中自动归档隐藏，同时**完整保留 Calendar 月历、Summary 统计与历史 Daily Plan 复盘记录**。
+- **严格子树安全策略**：若已完成父项目下仍存在进行中（`active`）、已取消（`canceled`）、未满阈值完成或手动取消归档的子项目，则自动保护父项目不归档，而满足条件的已完成子项目仍可独立归档。
+- **手动归档与豁免恢复**：
+  - `Projects` 筛选栏新增 **`Archived`** 芯片（带计数徽章）及搜索跨归档提示，支持带父级上下文路径查看归档子项目、一键 **Unarchive**（标记豁免，防止下次重启重复自动归档）、手动 **Archive Project**（带 Undo）以及从日历定位直达归档项目。
+  - `Settings → Interaction & Maintenance` 新增 **Completed Project Auto-Archive**（`Never / 30 days / 90 days`，默认 `30 days`），支持启动时 FIFO 队列自动执行、跨午夜自动执行、待归档/受保护数量预览与一键 **Archive Eligible Now**。
+
+### 2. 全局 IANA 时区支持
+
+- `Settings → Calendar & Dates` 新增 **Time Zone** 设置与可搜索的 `TimeZonePickerDialog`（支持 `System Default` 及全部标准 IANA 时区，自动处理夏令时），实时预览所选时区当前日期与时间；已有历史纯日期（`YYYY-MM-DD`）不受改写。
+- Rust 后端引入 `jiff`（内置完整 IANA TZDB），将全部“今天”判定、周起始计算、逾期提醒、自动归档截止日与 SQLite 备份文件名时间戳统一接入配置时区；`ClockContext` 扩展 `timeZoneId`、`timeZoneOffset`、`configuredTimeZone`，顶部栏展示当前时区偏移提示，回收站与更新发布时间按所选时区格式化；浏览器离线 Mock 同步对齐。
+
+### 3. 数据库迁移与备份升级
+
+- 新增无损 SQLite 迁移 **`003_project_archive.sql`**（`user_version` 2 → 3），JSON 备份升级至 **`schemaVersion = 3`** 并向后兼容导入 v1/v2 备份；Storage 统计卡片同步展示已归档项目数。
+- Rust 后端新增 4 个 Tauri Command：`archive_project`、`unarchive_project`、`preview_auto_archive_completed`、`archive_expired_completed_projects`。
+
+---
+
+## v1.2.0（Daily Plan 每日计划与 Today 视图）
+
+### 1. 新增 Today 主视图与每日计划闭环
+
+- 顶部导航扩展为 **`Projects` / `Today` / `Calendar`** 三视图（全局快捷键调整为 `1 / 2 / 3`），并在设置页新增 **`Today`** 默认启动视图选项。
+- 新增 **Daily Plan（每日计划）** 能力：
+  - 每天（今天及未来日期）可从项目树中挑选若干 `active` 项目加入当天计划（支持搜索、层级展示、重名短 ID 区分及超 5 项轻柔聚焦提示）；
+  - 计划达成状态直接由当日 `progress_records` 推导（无需维护第二套完成状态），在 Today 视图支持一键记录/撤销今日推进（带 Undo 撤销）、拖拽重排与移出计划；
+  - 同屏整合当日计划外推进（只读）、当日提醒（快速新建、勾选完成与拖拽重排）以及今日全局逾期提醒横幅；
+  - 支持日期切换（`← / →` 与 `T`）：过去日期自动进入只读复盘模式并标注 `Achieved` / `Missed`；前一天存在未推进且仍为 `active` 的计划项时，Today 顶部提供手动一键 **Carry Over to Today** 顺延入口。
+- **Projects 视图联动**：行右键/`···` 菜单与详情侧栏新增 `Plan for Today` / `Remove from Today's Plan`，今日计划内项目显示 `Today` 徽章，筛选栏新增 `Planned Today`。
+
+### 2. 数据库迁移、后端接口与备份升级
+
+- 新增 SQLite 迁移 **`002_daily_plan.sql`**（`user_version` 1 → 2），新增 `daily_plan_entries` 表（`ON DELETE CASCADE`），旧版 v1 数据库自动无损升级。
+- Rust 后端新增 5 个 Tauri Command：`get_daily_plan`、`add_projects_to_plan`、`remove_project_from_plan`、`reorder_daily_plan`、`carry_over_daily_plan`，`ProjectDto` 新增 `plannedToday` 字段；同步对齐浏览器离线 Mock 与演示数据种子。
+- JSON 备份格式升级至 **`schemaVersion = 2`**（包含 `dailyPlanEntries`），导入向后兼容 v1 备份；Storage 面板新增 Daily Plans 统计项。
+
+---
+
 ## v1.1.0（Calendar 视图统一与自定义时间段统计）
 
 ### 1. 主导航收敛为二视图（Projects / Calendar）

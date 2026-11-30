@@ -2,12 +2,13 @@ import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { api } from '../api'
 import { STATUS_TEXT } from '../constants'
-import { getProjectInactiveDays } from '../project-filters'
-import { PROJECT_KEYS, TRASH_KEYS } from '../query-keys'
+import { canArchiveProject, getProjectInactiveDays } from '../project-filters'
+import { PLAN_KEYS, PROJECT_KEYS, TRASH_KEYS } from '../query-keys'
+import { useAppSettingsContext } from '../SettingsContext'
 import type { ISODate, ProjectDetailDto, ProjectDto } from '../types'
-import { formatFullDate, formatShortDate, groupProgressDatesByMonth } from '../ui-format'
+import { formatFullDate, formatShortDate, formatTrashTimestamp, groupProgressDatesByMonth } from '../ui-format'
 import { ActivityTimeline } from './ActivityTimeline'
-import { CalendarIcon, CheckIcon, LocateIcon, PlusIcon, TrashIcon } from './icons'
+import { ArchiveIcon, ArchiveRestoreIcon, CalendarIcon, CheckIcon, ListChecksIcon, LocateIcon, PlusIcon, TrashIcon } from './icons'
 import { MoveProjectDialog } from './MoveProjectDialog'
 import { Badge, ConfirmDialog, FormDialog, LoadError, SidePanel, StatusIcon } from './ui'
 import type { ActionRunner } from './ui'
@@ -45,12 +46,20 @@ export function ProjectDetailPanel({
   onStartAddChild: (id: string) => void
   onAction: ActionRunner
 }) {
+  const { settings } = useAppSettingsContext()
   const [dialog, setDialog] = useState<DetailDialog | null>(null)
   const monthGroups = useMemo(() => detail ? groupProgressDatesByMonth(detail.progressDates) : [], [detail])
-  const childCount = useMemo(
-    () => (detail ? projects.filter((item) => item.parentId === detail.id).length : 0),
-    [detail, projects],
-  )
+  const childCounts = useMemo(() => {
+    if (!detail) return { visible: 0, archived: 0 }
+    let visible = 0
+    let archived = 0
+    for (const item of projects) {
+      if (item.parentId !== detail.id) continue
+      if (item.archivedAt) archived += 1
+      else visible += 1
+    }
+    return { visible, archived }
+  }, [detail, projects])
   const exactProgressMap = useMemo(() => {
     if (!detail) return undefined
     return new Map<string, Set<ISODate>>([[detail.id, new Set(detail.progressDates)]])
@@ -60,6 +69,11 @@ export function ProjectDetailPanel({
   const busy = detail ? (pendingKey?.startsWith(rowPrefix) ?? false) : false
   const inactiveDays = detail ? getProjectInactiveDays(detail, today) : null
   const terminalDate = detail ? (detail.completedDate ?? detail.canceledDate ?? '') : ''
+  const isArchived = Boolean(detail?.archivedAt)
+  const canArchive = detail ? canArchiveProject(detail, projects) : false
+  const archivedTimeLabel = detail?.archivedAt
+    ? formatTrashTimestamp(detail.archivedAt, settings.dateFormat, settings.timeZone)
+    : null
 
   return <>
     <SidePanel
@@ -92,14 +106,25 @@ export function ProjectDetailPanel({
             <StatusIcon status={detail.status} size="sm" />
             <span>{STATUS_TEXT[detail.status]}</span>
           </Badge>
-          {terminalDate && <Badge tone="neutral" title={`${STATUS_TEXT[detail.status]} on ${terminalDate}`}>
-            {formatFullDate(terminalDate)}
+          {isArchived && <Badge tone="neutral" title={archivedTimeLabel ? `Archived on ${archivedTimeLabel}` : 'Archived'}>
+            <ArchiveIcon size={10} />
+            <span>Archived</span>
           </Badge>}
-          {childCount > 0 && <Badge tone="neutral">
-            {childCount} {childCount === 1 ? 'subproject' : 'subprojects'}
+          {detail.plannedToday && <Badge tone="primary" title="In Today's daily plan">
+            <ListChecksIcon size={10} strokeWidth={2.2} />
+            <span>Planned Today</span>
+          </Badge>}
+          {terminalDate && <Badge tone="neutral" title={`${STATUS_TEXT[detail.status]} on ${terminalDate}`}>
+            {formatFullDate(terminalDate, settings.dateFormat)}
+          </Badge>}
+          {childCounts.visible > 0 && <Badge tone="neutral">
+            {childCounts.visible} {childCounts.visible === 1 ? 'subproject' : 'subprojects'}
+          </Badge>}
+          {childCounts.archived > 0 && <Badge tone="neutral">
+            {childCounts.archived} archived {childCounts.archived === 1 ? 'subproject' : 'subprojects'}
           </Badge>}
           {detail.status === 'active' && detail.progressCount === 0 && <Badge tone="neutral">No activity yet</Badge>}
-          {detail.status === 'active' && inactiveDays !== null && inactiveDays >= 7 && <Badge tone="neutral">
+          {detail.status === 'active' && inactiveDays !== null && inactiveDays >= settings.inactiveThresholdDays && <Badge tone="neutral">
             Last active {inactiveDays}d ago
           </Badge>}
         </div>
@@ -114,7 +139,6 @@ export function ProjectDetailPanel({
                 () => api.setProjectProgress(detail.id, undefined, !detail.progressedToday, detail.version),
                 (updated) => ({
                   message: detail.progressedToday ? 'Today\'s progress removed' : 'Progress logged',
-                  durationMs: 4500,
                   action: {
                     label: 'Undo',
                     onClick: () => void onAction(
@@ -134,10 +158,24 @@ export function ProjectDetailPanel({
               className="secondary-button btn-sm"
               disabled={busy}
               onClick={() => void onAction(
+                () => detail.plannedToday
+                  ? api.removeProjectFromPlan(undefined, detail.id)
+                  : api.addProjectsToPlan(undefined, [detail.id]),
+                detail.plannedToday ? 'Removed from Today\'s plan' : 'Added to Today\'s plan',
+                { key: `${rowPrefix}plan`, invalidate: PLAN_KEYS },
+              )}
+            >
+              <ListChecksIcon size={13} />
+              <span>{detail.plannedToday ? 'Unplan Today' : 'Plan Today'}</span>
+            </button>
+            <button
+              type="button"
+              className="secondary-button btn-sm"
+              disabled={busy}
+              onClick={() => void onAction(
                 () => api.completeProject(detail.id, detail.version),
                 (updated) => ({
                   message: 'Project completed',
-                  durationMs: 5000,
                   action: {
                     label: 'Undo',
                     onClick: () => void onAction(() => api.restoreProject(updated.id, updated.version), 'Completion undone', { key: 'undo', invalidate: PROJECT_KEYS }),
@@ -154,7 +192,6 @@ export function ProjectDetailPanel({
                 () => api.cancelProject(detail.id, detail.version),
                 (updated) => ({
                   message: 'Project canceled',
-                  durationMs: 5000,
                   action: {
                     label: 'Undo',
                     onClick: () => void onAction(() => api.restoreProject(updated.id, updated.version), 'Cancellation undone', { key: 'undo', invalidate: PROJECT_KEYS }),
@@ -164,6 +201,36 @@ export function ProjectDetailPanel({
               )}
             >Cancel</button>
           </> : <>
+            {isArchived ? <button
+              type="button"
+              className="primary-button btn-sm"
+              disabled={busy}
+              onClick={() => void onAction(() => api.unarchiveProject(detail.id, detail.version), 'Project unarchived', { key: `${rowPrefix}archive`, invalidate: PROJECT_KEYS })}
+            >
+              <ArchiveRestoreIcon size={13} /><span>Unarchive</span>
+            </button> : detail.status === 'completed' ? <button
+              type="button"
+              className="secondary-button btn-sm"
+              disabled={busy || !canArchive}
+              title={canArchive ? 'Hide from default Projects tree while keeping Calendar history' : 'Cannot archive while active or canceled subprojects exist'}
+              onClick={() => void onAction(
+                () => api.archiveProject(detail.id, detail.version),
+                (updated) => ({
+                  message: 'Project archived',
+                  action: {
+                    label: 'Undo',
+                    onClick: () => void onAction(
+                      () => api.unarchiveProject(updated.id, updated.version),
+                      'Archive undone',
+                      { key: 'undo', invalidate: PROJECT_KEYS },
+                    ),
+                  },
+                }),
+                { key: `${rowPrefix}archive`, invalidate: PROJECT_KEYS },
+              )}
+            >
+              <ArchiveIcon size={13} /><span>Archive</span>
+            </button> : null}
             <button
               type="button"
               className="secondary-button btn-sm"
@@ -172,10 +239,10 @@ export function ProjectDetailPanel({
             >Restore to Active</button>
             <button type="button" className="secondary-button btn-sm" disabled={busy} onClick={() => setDialog('terminal')}>Edit End Date</button>
           </>}
-          <button type="button" className="secondary-button btn-sm" disabled={busy} onClick={() => onStartAddChild(detail.id)}>
+          {!isArchived && <button type="button" className="secondary-button btn-sm" disabled={busy} onClick={() => onStartAddChild(detail.id)}>
             <PlusIcon size={13} /><span>Add Child</span>
-          </button>
-          <button type="button" className="secondary-button btn-sm" disabled={busy} onClick={() => setDialog('move')}>Move…</button>
+          </button>}
+          {!isArchived && <button type="button" className="secondary-button btn-sm" disabled={busy} onClick={() => setDialog('move')}>Move…</button>}
           <button type="button" className="ghost-button btn-sm danger-text" disabled={busy} onClick={() => setDialog('trash')}>
             <TrashIcon size={13} /><span>Trash</span>
           </button>
@@ -191,6 +258,7 @@ export function ProjectDetailPanel({
           <ActivityTimeline
             project={detail}
             today={today}
+            windowDays={settings.activityTimelineDays}
             progressDatesByProject={exactProgressMap}
             variant="panel"
             onOpenCalendar={() => onOpenCalendar(detail.id)}
@@ -209,7 +277,7 @@ export function ProjectDetailPanel({
                 <small className="tabular-nums">{group.dates.length} {group.dates.length === 1 ? 'day' : 'days'}</small>
               </div>
               <div className="date-chips">
-                {group.dates.map((date) => <time key={date} dateTime={date} title={formatFullDate(date)}>{formatShortDate(date)}</time>)}
+                {group.dates.map((date) => <time key={date} dateTime={date} title={formatFullDate(date, settings.dateFormat)}>{formatShortDate(date, settings.dateFormat)}</time>)}
               </div>
             </div>)}
           </div> : <p className="muted">No activity recorded yet.</p>}

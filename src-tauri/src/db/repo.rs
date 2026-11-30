@@ -8,7 +8,7 @@ pub(super) type ProgressMap = HashMap<String, Vec<String>>;
 macro_rules! project_select {
     ($suffix:expr) => {
         concat!(
-            "SELECT p.id,p.parent_id,p.title,p.status,p.completed_date,p.canceled_date,p.sort_order,p.version,COALESCE(u.is_expanded,1) FROM projects p LEFT JOIN project_ui_states u ON u.project_id=p.id ",
+            "SELECT p.id,p.parent_id,p.title,p.status,p.completed_date,p.canceled_date,p.archived_at,p.archive_exempt,p.sort_order,p.version,COALESCE(u.is_expanded,1) FROM projects p LEFT JOIN project_ui_states u ON u.project_id=p.id ",
             $suffix
         )
     };
@@ -24,7 +24,8 @@ macro_rules! reminder_select {
 }
 
 fn project_from_row(row: &Row<'_>) -> rusqlite::Result<ProjectRecord> {
-    let expanded: i64 = row.get(8)?;
+    let archive_exempt: i64 = row.get(7)?;
+    let expanded: i64 = row.get(10)?;
     Ok(ProjectRecord {
         id: row.get(0)?,
         parent_id: row.get(1)?,
@@ -32,8 +33,10 @@ fn project_from_row(row: &Row<'_>) -> rusqlite::Result<ProjectRecord> {
         status: row.get(3)?,
         completed_date: row.get(4)?,
         canceled_date: row.get(5)?,
-        sort_order: row.get(6)?,
-        version: row.get(7)?,
+        archived_at: row.get(6)?,
+        archive_exempt: archive_exempt != 0,
+        sort_order: row.get(8)?,
+        version: row.get(9)?,
         is_expanded: expanded != 0,
     })
 }
@@ -219,10 +222,39 @@ pub(super) fn tree_order(records: &[ProjectRecord]) -> Vec<ProjectRecord> {
     result
 }
 
+pub(super) fn load_planned_project_ids_on_date(
+    connection: &Connection,
+    date: &str,
+) -> Result<HashSet<String>, ApiError> {
+    let ids = query_all(
+        connection,
+        "SELECT project_id FROM daily_plan_entries WHERE plan_date=?1",
+        params![date],
+        |row| row.get::<_, String>(0),
+    )?;
+    Ok(ids.into_iter().collect())
+}
+
+pub(super) fn is_project_planned_on_date(
+    connection: &Connection,
+    project_id: &str,
+    date: &str,
+) -> Result<bool, ApiError> {
+    let exists: i64 = connection
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM daily_plan_entries WHERE project_id=?1 AND plan_date=?2)",
+            params![project_id, date],
+            |row| row.get(0),
+        )
+        .map_err(db_error)?;
+    Ok(exists != 0)
+}
+
 pub(super) fn project_dto_from_dates(
     record: &ProjectRecord,
     dates: &[String],
     today: &str,
+    planned_today: bool,
 ) -> ProjectDto {
     let mut recent = dates.iter().rev().take(3).cloned().collect::<Vec<_>>();
     recent.reverse();
@@ -233,22 +265,26 @@ pub(super) fn project_dto_from_dates(
         status: record.status,
         completed_date: record.completed_date.clone(),
         canceled_date: record.canceled_date.clone(),
+        archived_at: record.archived_at.clone(),
         sort_order: record.sort_order,
         version: record.version,
         is_expanded: record.is_expanded,
         recent_progress_dates: recent,
         progress_count: dates.len() as i64,
         progressed_today: dates.iter().any(|date| date == today),
+        planned_today,
     }
 }
 
 pub(super) fn project_dto(
     record: &ProjectRecord,
     progress: &ProgressMap,
+    planned_today_ids: &HashSet<String>,
     today: &str,
 ) -> ProjectDto {
     let dates = progress.get(&record.id).map(Vec::as_slice).unwrap_or(&[]);
-    project_dto_from_dates(record, dates, today)
+    let planned_today = planned_today_ids.contains(&record.id);
+    project_dto_from_dates(record, dates, today, planned_today)
 }
 
 pub(super) fn project_dto_by_id(
@@ -258,7 +294,13 @@ pub(super) fn project_dto_by_id(
 ) -> Result<ProjectDto, ApiError> {
     let record = require_project(connection, id)?;
     let dates = load_project_progress_dates(connection, id)?;
-    Ok(project_dto_from_dates(&record, &dates, today))
+    let planned_today = is_project_planned_on_date(connection, id, today)?;
+    Ok(project_dto_from_dates(
+        &record,
+        &dates,
+        today,
+        planned_today,
+    ))
 }
 
 pub(super) fn reminder_dto(record: &ReminderRecord) -> ReminderDto {

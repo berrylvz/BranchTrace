@@ -6,9 +6,11 @@ export type ProjectFilter =
   | 'active'
   | 'completed'
   | 'canceled'
+  | 'planned-today'
   | 'logged-today'
   | 'not-logged-today'
   | 'inactive'
+  | 'archived'
 
 export interface FilterProjectTreeOptions {
   query: string
@@ -23,6 +25,9 @@ export interface FilteredProjectTreeResult {
   ancestorIds: Set<string>
   tempExpandedIds: Set<string>
   directMatchCount: number
+  nonArchivedCount: number
+  archivedCount: number
+  archivedMatchCount: number
   isFiltered: boolean
 }
 
@@ -31,6 +36,36 @@ export interface ActivityTimelineDay {
   hasProgress: boolean
   isCompletedDay: boolean
   isToday: boolean
+}
+
+export function isProjectArchived(project: Pick<ProjectDto, 'archivedAt'>): boolean {
+  return Boolean(project.archivedAt)
+}
+
+export function canArchiveProject(project: ProjectDto, projects: readonly ProjectDto[]): boolean {
+  if (project.status !== 'completed' || isProjectArchived(project)) return false
+  const childrenByParent = new Map<string, ProjectDto[]>()
+  for (const item of projects) {
+    if (item.parentId) {
+      const list = childrenByParent.get(item.parentId)
+      if (list) list.push(item)
+      else childrenByParent.set(item.parentId, [item])
+    }
+  }
+  const visited = new Set<string>([project.id])
+  const stack = [project.id]
+  while (stack.length > 0) {
+    const id = stack.pop()!
+    for (const child of childrenByParent.get(id) ?? []) {
+      if (visited.has(child.id)) continue
+      visited.add(child.id)
+      if (!isProjectArchived(child) && child.status !== 'completed') {
+        return false
+      }
+      stack.push(child.id)
+    }
+  }
+  return true
 }
 
 export function getLastProgressDate(project: Pick<ProjectDto, 'recentProgressDates' | 'progressedToday'>, today?: ISODate): ISODate | null {
@@ -67,6 +102,13 @@ export function isProjectInactive(
 }
 
 function matchesFilter(project: ProjectDto, filter: ProjectFilter, today: ISODate, inactiveDays: number): boolean {
+  const archived = isProjectArchived(project)
+  if (filter === 'archived') {
+    return archived
+  }
+  if (archived) {
+    return false
+  }
   switch (filter) {
     case 'all':
       return true
@@ -76,6 +118,8 @@ function matchesFilter(project: ProjectDto, filter: ProjectFilter, today: ISODat
       return project.status === 'completed'
     case 'canceled':
       return project.status === 'canceled'
+    case 'planned-today':
+      return Boolean(project.plannedToday)
     case 'logged-today':
       return project.progressedToday
     case 'not-logged-today':
@@ -92,14 +136,30 @@ export function filterProjectTree(
   const normalizedQuery = options.query.trim().toLowerCase()
   const isFiltered = normalizedQuery.length > 0 || options.filter !== 'all'
 
+  let archivedCount = 0
+  let archivedMatchCount = 0
+  for (const project of projects) {
+    if (isProjectArchived(project)) {
+      archivedCount += 1
+      if (normalizedQuery.length > 0 && project.title.toLowerCase().includes(normalizedQuery)) {
+        archivedMatchCount += 1
+      }
+    }
+  }
+  const nonArchivedCount = projects.length - archivedCount
+
   if (!isFiltered) {
-    const allIds = new Set(projects.map((item) => item.id))
+    const visibleProjects = projects.filter((item) => !isProjectArchived(item))
+    const allIds = new Set(visibleProjects.map((item) => item.id))
     return {
-      filteredProjects: projects,
+      filteredProjects: visibleProjects,
       matchedIds: allIds,
       ancestorIds: new Set<string>(),
       tempExpandedIds: new Set<string>(),
-      directMatchCount: projects.length,
+      directMatchCount: visibleProjects.length,
+      nonArchivedCount,
+      archivedCount,
+      archivedMatchCount: 0,
       isFiltered: false,
     }
   }
@@ -143,6 +203,9 @@ export function filterProjectTree(
     ancestorIds,
     tempExpandedIds,
     directMatchCount: matchedIds.size,
+    nonArchivedCount,
+    archivedCount,
+    archivedMatchCount: options.filter === 'archived' ? 0 : archivedMatchCount,
     isFiltered: true,
   }
 }

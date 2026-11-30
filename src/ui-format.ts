@@ -1,4 +1,5 @@
-import type { ISODate, ReminderDto } from './types'
+import { formatTimestampInTimeZone, todayInTimeZone } from './timezones.ts'
+import type { DateFormat, ISODate, ReminderDto, WeekStartDay } from './types'
 
 const MONTH_NAMES = [
   'January',
@@ -32,6 +33,11 @@ const MONTH_SHORT_NAMES = [
 
 const WEEKDAY_SHORT_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const
 export const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'] as const
+export const WEEKDAYS_SUNDAY = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const
+
+export function getWeekdays(weekStartDay: WeekStartDay = 'monday'): readonly string[] {
+  return weekStartDay === 'sunday' ? WEEKDAYS_SUNDAY : WEEKDAYS
+}
 
 export interface ProgressMonthGroup {
   monthKey: string
@@ -45,37 +51,42 @@ export interface MonthCalendarLayout {
 }
 
 export function parseIsoDate(value: ISODate): Date {
-  return new Date(`${value}T12:00:00`)
+  const [year, month, day] = value.split('-').map(Number)
+  return new Date(Date.UTC(year, month - 1, day))
 }
 
 export function toIsoDate(date: Date): ISODate {
-  const year = date.getFullYear()
-  const month = String(date.getMonth() + 1).padStart(2, '0')
-  const day = String(date.getDate()).padStart(2, '0')
+  const year = date.getUTCFullYear()
+  const month = String(date.getUTCMonth() + 1).padStart(2, '0')
+  const day = String(date.getUTCDate()).padStart(2, '0')
   return `${year}-${month}-${day}`
 }
 
-export function todayIsoDate(): ISODate {
-  return toIsoDate(new Date())
+export function todayIsoDate(timeZone?: string): ISODate {
+  return todayInTimeZone(timeZone)
 }
 
 export function addDays(date: ISODate, days: number): ISODate {
   const parsed = parseIsoDate(date)
-  parsed.setDate(parsed.getDate() + days)
+  parsed.setUTCDate(parsed.getUTCDate() + days)
   return toIsoDate(parsed)
 }
 
 export function shiftMonth(monthKey: string, delta: number): string {
   const [year, month] = monthKey.split('-').map(Number)
-  const next = new Date(year, month - 1 + delta, 1, 12)
-  return `${next.getFullYear()}-${String(next.getMonth() + 1).padStart(2, '0')}`
+  const next = new Date(Date.UTC(year, month - 1 + delta, 1))
+  return `${next.getUTCFullYear()}-${String(next.getUTCMonth() + 1).padStart(2, '0')}`
 }
 
-export function getMonthCalendarLayout(monthKey: string): MonthCalendarLayout {
+export function getMonthCalendarLayout(
+  monthKey: string,
+  weekStartDay: WeekStartDay = 'monday',
+): MonthCalendarLayout {
   const [year, monthNumber] = monthKey.split('-').map(Number)
   const monthIndex = monthNumber - 1
-  const leading = (new Date(year, monthIndex, 1).getDay() || 7) - 1
-  const daysInMonth = new Date(year, monthIndex + 1, 0).getDate()
+  const firstDow = new Date(Date.UTC(year, monthIndex, 1)).getUTCDay()
+  const leading = weekStartDay === 'sunday' ? firstDow : (firstDow || 7) - 1
+  const daysInMonth = new Date(Date.UTC(year, monthIndex + 1, 0)).getUTCDate()
   const dates = Array.from({ length: daysInMonth }, (_, index) => `${monthKey}-${String(index + 1).padStart(2, '0')}`)
   return { leading, dates }
 }
@@ -87,26 +98,36 @@ export function formatMonthLabel(monthKey: string) {
   return monthName ? `${monthName} ${year}` : monthKey
 }
 
-export function formatMonthDay(date: ISODate) {
+export function formatMonthDay(date: ISODate, format: DateFormat = 'en-short') {
   const [, month, day] = date.split('-')
+  if (!month || !day) return date
+  if (format === 'iso') return `${month}-${day}`
+  if (format === 'slash') return `${month}/${day}`
   const monthName = MONTH_SHORT_NAMES[Number(month) - 1]
   return monthName ? `${monthName} ${Number(day)}` : date
 }
 
-export function formatFullDate(date: ISODate) {
+export function formatFullDate(date: ISODate, format: DateFormat = 'en-short') {
   const [year, month, day] = date.split('-')
+  if (!year || !month || !day) return date
+  if (format === 'iso') return `${year}-${month}-${day}`
+  if (format === 'slash') return `${year}/${month}/${day}`
   const monthName = MONTH_SHORT_NAMES[Number(month) - 1]
   return monthName ? `${monthName} ${Number(day)}, ${year}` : date
 }
 
 export function formatWeekdayShort(date: ISODate) {
-  return WEEKDAY_SHORT_NAMES[parseIsoDate(date).getDay()]
+  return WEEKDAY_SHORT_NAMES[parseIsoDate(date).getUTCDay()]
 }
 
-export function getWeekStart(date: ISODate): ISODate {
+export function getWeekStart(date: ISODate, weekStartDay: WeekStartDay = 'monday'): ISODate {
   const parsed = parseIsoDate(date)
-  const day = parsed.getDay() || 7
-  parsed.setDate(parsed.getDate() - day + 1)
+  if (weekStartDay === 'sunday') {
+    parsed.setUTCDate(parsed.getUTCDate() - parsed.getUTCDay())
+    return toIsoDate(parsed)
+  }
+  const day = parsed.getUTCDay() || 7
+  parsed.setUTCDate(parsed.getUTCDate() - day + 1)
   return toIsoDate(parsed)
 }
 
@@ -128,53 +149,48 @@ export function groupProgressDatesByMonth(dates: ISODate[]): ProgressMonthGroup[
     }))
 }
 
-export function formatShortDate(date: ISODate) {
+export function formatShortDate(date: ISODate, format: DateFormat = 'en-short') {
+  if (format === 'iso') return date.slice(5)
   return date.slice(5).replace('-', '/')
 }
 
-export function formatWeekRange(weekStart: ISODate, weekEnd: ISODate) {
+export function formatWeekRange(weekStart: ISODate, weekEnd: ISODate, format: DateFormat = 'en-short') {
   const startYear = weekStart.slice(0, 4)
   const endYear = weekEnd.slice(0, 4)
-  if (startYear !== endYear) {
-    return `${formatFullDate(weekStart)} – ${formatFullDate(weekEnd)}`
+  if (format === 'iso' || format === 'slash') {
+    return `${formatFullDate(weekStart, format)} – ${formatFullDate(weekEnd, format)}`
   }
-  return `${formatMonthDay(weekStart)} – ${formatMonthDay(weekEnd)}, ${startYear}`
+  if (startYear !== endYear) {
+    return `${formatFullDate(weekStart, format)} – ${formatFullDate(weekEnd, format)}`
+  }
+  return `${formatMonthDay(weekStart, format)} – ${formatMonthDay(weekEnd, format)}, ${startYear}`
 }
 
-export function formatDateRangeLabel(startDate: ISODate, endDate: ISODate) {
-  if (startDate === endDate) return formatFullDate(startDate)
-  return formatWeekRange(startDate, endDate)
+export function formatDateRangeLabel(startDate: ISODate, endDate: ISODate, format: DateFormat = 'en-short') {
+  if (startDate === endDate) return formatFullDate(startDate, format)
+  return formatWeekRange(startDate, endDate, format)
 }
 
-export function formatTrashTimestamp(isoString: string) {
-  const parsed = new Date(isoString)
-  if (Number.isNaN(parsed.getTime())) return isoString
-  const year = parsed.getFullYear()
-  const month = String(parsed.getMonth() + 1).padStart(2, '0')
-  const day = String(parsed.getDate()).padStart(2, '0')
-  const hours = String(parsed.getHours()).padStart(2, '0')
-  const minutes = String(parsed.getMinutes()).padStart(2, '0')
-  return `${year}/${month}/${day} ${hours}:${minutes}`
+export function formatTrashTimestamp(isoString: string, format: DateFormat = 'en-short', timeZone?: string) {
+  return formatTimestampInTimeZone(isoString, format, timeZone)
 }
 
 export function isWeekendDate(value: ISODate) {
-  const day = parseIsoDate(value).getDay()
+  const day = parseIsoDate(value).getUTCDay()
   return day === 0 || day === 6
 }
 
 export function daysBetween(fromIso: ISODate, toIso: ISODate): number {
   const from = parseIsoDate(fromIso)
   const to = parseIsoDate(toIso)
-  const utcFrom = Date.UTC(from.getFullYear(), from.getMonth(), from.getDate())
-  const utcTo = Date.UTC(to.getFullYear(), to.getMonth(), to.getDate())
-  return Math.round((utcTo - utcFrom) / 86_400_000)
+  return Math.round((to.getTime() - from.getTime()) / 86_400_000)
 }
 
 export function getRecentWeekStarts(today: ISODate, windowDays: number): ISODate[] {
   const count = Math.max(1, Math.floor(windowDays))
   const startDate = addDays(today, -(count - 1))
-  const firstWeekStart = getWeekStart(startDate)
-  const lastWeekStart = getWeekStart(today)
+  const firstWeekStart = getWeekStart(startDate, 'monday')
+  const lastWeekStart = getWeekStart(today, 'monday')
   const starts: ISODate[] = []
   let cursor = firstWeekStart
   while (cursor <= lastWeekStart) {
