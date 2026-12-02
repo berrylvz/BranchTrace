@@ -1,8 +1,19 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { buildProjectDisplayItems, computeReorderedIds, createProjectTree, MAX_TREE_INDENT } from '../src/project-tree.ts'
+import { buildProjectDisplayItems, computeGroupedReorderedIds, computeReorderedIds, createProjectTree, MAX_TREE_INDENT } from '../src/project-tree.ts'
 
 const project = (id, parentId = null, sortOrder = 1024, isExpanded = true) => ({ id, title: id, parentId, sortOrder, isExpanded })
+
+test('reordering a group preserves the saved positions of items in other groups', () => {
+  const ids = ['logged-a', 'unlogged-a', 'logged-b', 'unlogged-b']
+  const group = ['unlogged-a', 'unlogged-b']
+
+  assert.deepEqual(computeGroupedReorderedIds(ids, group, 'unlogged-b', 'unlogged-a', 'before'), [
+    'logged-a', 'unlogged-b', 'logged-b', 'unlogged-a',
+  ])
+  assert.equal(computeGroupedReorderedIds(ids, group, 'unlogged-a', 'logged-a', 'before'), null)
+  assert.equal(computeGroupedReorderedIds(ids, group, 'unlogged-a', 'unlogged-b', 'before'), null)
+})
 
 test('tree rows use stable sibling order across multiple roots', () => {
   const projects = [project('z'), project('child-b', 'a', 2048), project('a'), project('child-a', 'a')]

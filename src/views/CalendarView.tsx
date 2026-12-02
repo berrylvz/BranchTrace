@@ -1,14 +1,18 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import { api } from '../api'
 import { CalendarMonthGrid } from '../components/CalendarMonthGrid'
 import { CalendarRangeSummary } from '../components/CalendarRangeSummary'
+import { DateField } from '../components/DateField'
 import { DayDetailPanel } from '../components/DayDetailPanel'
 import { CalendarDaysIcon, CalendarRangeIcon, PlusIcon } from '../components/icons'
 import { OverdueRemindersBanner } from '../components/OverdueRemindersBanner'
-import { DateNavigator, SegmentedControl } from '../components/ui'
+import { DateNavigator, SegmentedControl, Tooltip } from '../components/ui'
 import type { ActionRunner } from '../components/ui'
 import { useGlobalShortcut, usePeriodNavigationShortcuts } from '../hooks/useGlobalShortcut'
+import { loadMonthPresentation, saveMonthPresentation } from '../preferences'
+import type { MonthPresentation } from '../preferences'
 import { REMINDER_KEYS } from '../query-keys'
 import {
   buildRangePreset,
@@ -32,6 +36,11 @@ export type CalendarMode = 'month' | 'range'
 const CALENDAR_MODE_OPTIONS: readonly { value: CalendarMode; label: string; icon: ReactNode; title: string }[] = [
   { value: 'month', label: 'Month', icon: <CalendarDaysIcon size={13} />, title: 'Monthly calendar & reminders (M)' },
   { value: 'range', label: 'Summary', icon: <CalendarRangeIcon size={13} />, title: 'Custom date range summary, up to 30 days (S)' },
+]
+
+const MONTH_PRESENTATION_OPTIONS: readonly { value: MonthPresentation; label: string; title: string }[] = [
+  { value: 'event', label: 'Event', title: 'Show project and reminder names' },
+  { value: 'activity', label: 'Activity', title: 'Show how many projects logged progress each day' },
 ]
 
 const DISPLAY_MODE_OPTIONS: readonly { value: CalendarDisplayMode; label: string; title: string }[] = [
@@ -74,14 +83,11 @@ export function CalendarView({
   onAction: ActionRunner
 }) {
   const { settings, updateSettings } = useAppSettingsContext()
-  const [quickTitle, setQuickTitle] = useState('')
   const [quickDate, setQuickDate] = useState(today)
-  const [quickError, setQuickError] = useState<string | null>(null)
+  const [monthPresentation, setMonthPresentation] = useState(loadMonthPresentation)
   const displayMode = settings.defaultMonthDisplayMode
   const [activeDayDate, setActiveDayDate] = useState<ISODate | null>(null)
   const [clampedNotice, setClampedNotice] = useState(false)
-
-  const quickInputRef = useRef<HTMLInputElement>(null)
 
   const effectiveToday = (mode === 'month' ? calendar?.today : rangeData?.today) ?? today
   const overdueReminders = mode === 'month'
@@ -91,10 +97,6 @@ export function CalendarView({
   useEffect(() => {
     setQuickDate((current) => (!current || current < effectiveToday ? effectiveToday : current))
   }, [effectiveToday])
-
-  useEffect(() => {
-    if (focusCreateTick > 0) quickInputRef.current?.focus({ preventScroll: true })
-  }, [focusCreateTick])
 
   useEffect(() => {
     if (!clampedNotice) return
@@ -200,44 +202,24 @@ export function CalendarView({
     void updateSettings({ defaultMonthDisplayMode: next }, { key: 'settings:month-display', keepNotice: true })
   }
 
+  const handleMonthPresentationChange = (next: MonthPresentation) => {
+    setMonthPresentation(next)
+    saveMonthPresentation(next)
+  }
+
   const creatingQuick = pendingKey === 'calendar:quick-create'
   const isCurrentPeriod = mode === 'month'
     ? Boolean(month && currentMonth && month === currentMonth)
     : rangeBounds.endDate === effectiveToday
 
-  const submitQuickReminder = async (event: FormEvent) => {
-    event.preventDefault()
-    if (creatingQuick) return
-    const trimmed = quickTitle.trim()
-    if (!trimmed) {
-      setQuickError('Enter a reminder title')
-      quickInputRef.current?.focus({ preventScroll: true })
-      return
-    }
-    if (!quickDate || quickDate < effectiveToday) {
-      setQuickError('Choose today or a future date')
-      return
-    }
-    setQuickError(null)
-    const targetDate = quickDate
-    const result = await onAction(
-      () => api.createReminder(trimmed, targetDate),
-      'Reminder added',
-      { key: 'calendar:quick-create', invalidate: REMINDER_KEYS },
-    )
-    if (result.ok) {
-      setQuickTitle('')
-      if (mode === 'month') {
-        const targetMonth = targetDate.slice(0, 7)
-        if (targetMonth && targetMonth !== month) {
-          onMonthChange(targetMonth)
-        }
+  const handleQuickReminderCreated = useCallback((targetDate: ISODate) => {
+    if (mode === 'month') {
+      const targetMonth = targetDate.slice(0, 7)
+      if (targetMonth && targetMonth !== month) {
+        onMonthChange(targetMonth)
       }
-      quickInputRef.current?.focus({ preventScroll: true })
-    } else {
-      setQuickError(result.message)
     }
-  }
+  }, [mode, month, onMonthChange])
 
   const periodLabel = mode === 'month'
     ? (month ? formatMonthLabel(month) : '')
@@ -267,39 +249,31 @@ export function CalendarView({
       </div>
 
       <div className="calendar-toolbar-right">
-        {mode === 'month' && <SegmentedControl
-          label="Calendar display mode"
-          value={displayMode}
-          options={DISPLAY_MODE_OPTIONS}
-          onChange={handleDisplayModeChange}
-        />}
+        {mode === 'month' && <>
+          <SegmentedControl
+            label="Month presentation"
+            value={monthPresentation}
+            options={MONTH_PRESENTATION_OPTIONS}
+            onChange={handleMonthPresentationChange}
+          />
+          {monthPresentation === 'event' && <SegmentedControl
+            label="Reminder dates"
+            value={displayMode}
+            options={DISPLAY_MODE_OPTIONS}
+            onChange={handleDisplayModeChange}
+          />}
+        </>}
 
-        <form className="calendar-create-bar" onSubmit={(event) => void submitQuickReminder(event)}>
-          <input
-            ref={quickInputRef}
-            className="create-input calendar-create-input"
-            value={quickTitle}
-            readOnly={creatingQuick}
-            aria-busy={creatingQuick}
-            onChange={(event) => { setQuickTitle(event.target.value); if (quickError) setQuickError(null) }}
-            onKeyDown={(event) => { if (event.key === 'Escape') { setQuickTitle(''); setQuickError(null) } }}
-            placeholder="Add reminder… (N)"
-            aria-label="New reminder title"
-          />
-          <input
-            type="date"
-            className="create-input calendar-create-date"
-            value={quickDate}
-            min={effectiveToday}
-            disabled={creatingQuick}
-            aria-label="Scheduled date"
-            onChange={(event) => { setQuickDate(event.target.value); if (quickError) setQuickError(null) }}
-          />
-          <button type="submit" className="primary-button" disabled={creatingQuick || !quickTitle.trim() || !quickDate}>
-            <PlusIcon size={14} /><span>{creatingQuick ? 'Adding…' : 'Add'}</span>
-          </button>
-        </form>
-        {quickError && <span className="calendar-create-error" role="alert">{quickError}</span>}
+        <QuickReminderPopover
+          defaultDate={quickDate}
+          today={effectiveToday}
+          creating={creatingQuick}
+          focusOpenTick={focusCreateTick}
+          shortcutHint={settings.singleKeyShortcuts ? 'N' : '⌘/Ctrl+N'}
+          onDateChange={setQuickDate}
+          onCreated={handleQuickReminderCreated}
+          onAction={onAction}
+        />
       </div>
     </div>
 
@@ -316,6 +290,7 @@ export function CalendarView({
         {mode === 'month' ? <CalendarMonthGrid
           calendar={calendar}
           activeDayDate={activeDayDate}
+          presentation={monthPresentation}
           displayMode={displayMode}
           pendingKey={pendingKey}
           onSelectDay={selectDay}
@@ -354,4 +329,192 @@ export function CalendarView({
       />}
     </div>
   </section>
+}
+
+function QuickReminderPopover({
+  defaultDate,
+  today,
+  creating,
+  focusOpenTick,
+  shortcutHint,
+  onDateChange,
+  onCreated,
+  onAction,
+}: {
+  defaultDate: ISODate
+  today: ISODate
+  creating: boolean
+  focusOpenTick: number
+  shortcutHint: string
+  onDateChange: (next: ISODate) => void
+  onCreated: (targetDate: ISODate) => void
+  onAction: ActionRunner
+}) {
+  const [open, setOpen] = useState(false)
+  const [title, setTitle] = useState('')
+  const [error, setError] = useState<string | null>(null)
+  const [position, setPosition] = useState<{ top: number; left: number } | null>(null)
+  const triggerRef = useRef<HTMLButtonElement>(null)
+  const popoverRef = useRef<HTMLDivElement>(null)
+  const inputRef = useRef<HTMLInputElement>(null)
+  const handledOpenTick = useRef(focusOpenTick)
+  const id = useId()
+
+  const close = useCallback((restoreFocus = true) => {
+    setOpen(false)
+    setPosition(null)
+    setTitle('')
+    setError(null)
+    if (restoreFocus) {
+      window.requestAnimationFrame(() => triggerRef.current?.focus({ preventScroll: true }))
+    }
+  }, [])
+
+  useEffect(() => {
+    if (focusOpenTick === handledOpenTick.current) return
+    handledOpenTick.current = focusOpenTick
+    setOpen(true)
+  }, [focusOpenTick])
+
+  useLayoutEffect(() => {
+    if (!open || !popoverRef.current) return
+    const reposition = (event?: Event) => {
+      if (event?.target instanceof Node && popoverRef.current?.contains(event.target)) return
+      if (!triggerRef.current || !popoverRef.current) return
+      const anchor = triggerRef.current.getBoundingClientRect()
+      const bounds = popoverRef.current.getBoundingClientRect()
+      const top = anchor.bottom + bounds.height + 6 <= window.innerHeight - 8
+        ? anchor.bottom + 6
+        : Math.max(8, anchor.top - bounds.height - 6)
+      const left = Math.max(8, Math.min(anchor.right - bounds.width, window.innerWidth - bounds.width - 8))
+      setPosition((prev) => (prev && prev.top === top && prev.left === left ? prev : { top, left }))
+    }
+    reposition()
+
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target as HTMLElement | null
+      if (!target) return
+      if (popoverRef.current?.contains(target) || triggerRef.current?.contains(target)) return
+      if (target.closest('[data-date-field-popover]')) return
+      close(false)
+    }
+    document.addEventListener('pointerdown', onPointerDown)
+    window.addEventListener('resize', reposition)
+    window.addEventListener('scroll', reposition, true)
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown)
+      window.removeEventListener('resize', reposition)
+      window.removeEventListener('scroll', reposition, true)
+    }
+  }, [open, close])
+
+  useEffect(() => {
+    if (!open || !position) return
+    inputRef.current?.focus({ preventScroll: true })
+  }, [open, position])
+
+  const handleSubmit = async (event: FormEvent) => {
+    event.preventDefault()
+    if (creating) return
+    const trimmed = title.trim()
+    if (!trimmed) {
+      setError('Enter a reminder title')
+      inputRef.current?.focus({ preventScroll: true })
+      return
+    }
+    if (!defaultDate || defaultDate < today) {
+      setError('Choose today or a future date')
+      return
+    }
+    setError(null)
+    const targetDate = defaultDate
+    const result = await onAction(
+      () => api.createReminder(trimmed, targetDate),
+      'Reminder added',
+      { key: 'calendar:quick-create', invalidate: REMINDER_KEYS },
+    )
+    if (result.ok) {
+      setTitle('')
+      onCreated(targetDate)
+      inputRef.current?.focus({ preventScroll: true })
+    } else {
+      setError(result.message)
+    }
+  }
+
+  return <>
+    <Tooltip content="Add reminder" shortcut={shortcutHint} disabled={open || creating}>
+      <button
+        ref={triggerRef}
+        id={id}
+        type="button"
+        className="primary-button"
+        disabled={creating}
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        aria-controls={open ? `${id}-popover` : undefined}
+        onClick={() => (open ? close(true) : setOpen(true))}
+      >
+        <PlusIcon size={14} /><span>{creating ? 'Adding…' : 'Reminder'}</span>
+      </button>
+    </Tooltip>
+
+    {open && createPortal(<div
+      ref={popoverRef}
+      id={`${id}-popover`}
+      role="dialog"
+      aria-label="New reminder"
+      data-floating-popover
+      className="calendar-create-popover"
+      style={{
+        top: position?.top ?? 0,
+        left: position?.left ?? 0,
+        visibility: position ? 'visible' : 'hidden',
+      }}
+      onKeyDown={(event) => {
+        if (event.key === 'Escape') {
+          if (document.querySelector('[data-date-field-popover]')) return
+          event.preventDefault()
+          event.stopPropagation()
+          close(true)
+        }
+      }}
+    >
+      <form className="calendar-create-popover-form" onSubmit={(event) => void handleSubmit(event)}>
+        <div className="calendar-popover-field">
+          <label className="field-label" htmlFor={`${id}-title`}>Reminder</label>
+          <input
+            ref={inputRef}
+            id={`${id}-title`}
+            className="form-input"
+            value={title}
+            readOnly={creating}
+            aria-busy={creating}
+            onChange={(event) => { setTitle(event.target.value); if (error) setError(null) }}
+            placeholder="What do you need to remember?"
+          />
+        </div>
+        <div className="calendar-popover-field">
+          <label className="field-label" htmlFor={`${id}-date`}>Scheduled Date</label>
+          <DateField
+            id={`${id}-date`}
+            className="form-input"
+            value={defaultDate}
+            min={today}
+            today={today}
+            disabled={creating}
+            ariaLabel="Scheduled date"
+            onChange={(next) => { onDateChange(next); if (error) setError(null) }}
+          />
+        </div>
+        {error && <p className="inline-error" role="alert">{error}</p>}
+        <div className="calendar-popover-actions">
+          <button type="button" className="secondary-button btn-sm" disabled={creating} onClick={() => close(true)}>Cancel</button>
+          <button type="submit" className="primary-button btn-sm" disabled={creating || !title.trim() || !defaultDate}>
+            <PlusIcon size={13} /><span>{creating ? 'Adding…' : 'Add Reminder'}</span>
+          </button>
+        </div>
+      </form>
+    </div>, document.body)}
+  </>
 }

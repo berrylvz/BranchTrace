@@ -1,7 +1,7 @@
 import { formatProjectParentSummary } from '../range-summary'
 import type { ProjectDailyItem } from '../types'
 import { CheckIcon, TrendingUpIcon } from './icons'
-import { Badge } from './ui'
+import { Badge, Tooltip } from './ui'
 
 export function ProjectDailyRow({
   item,
@@ -35,7 +35,11 @@ export function ProjectDailyRow({
       <span className="item-heading">
         <strong>{item.title}</strong>
         {dateBadge && <Badge tone={completed ? 'completed' : 'neutral'}>{dateBadge}</Badge>}
-        {completed && item.progressedSameDay && <Badge tone="progress">Progressed same day</Badge>}
+        {completed && item.progressedSameDay && <Tooltip content="Progressed same day">
+          <span className="same-day-marker" role="img" aria-label="Progressed same day">
+            <TrendingUpIcon size={11} strokeWidth={2.2} />
+          </span>
+        </Tooltip>}
       </span>
       {meta && <small>{meta}</small>}
     </span>

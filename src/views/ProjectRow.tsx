@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useRef, useState } from 'react'
 import type { FormEvent, KeyboardEvent } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { api } from '../api'
@@ -15,7 +15,7 @@ import {
   PlusIcon,
 } from '../components/icons'
 import { MoveProjectDialog } from '../components/MoveProjectDialog'
-import { ActionMenu, Badge, ConfirmDialog, FormDialog, isEditableElement, LoadError, StatusIcon } from '../components/ui'
+import { ActionMenu, Badge, ConfirmDialog, FormDialog, isEditableElement, LoadError, StatusIcon, Tooltip } from '../components/ui'
 import type { ActionRunner } from '../components/ui'
 import { STATUS_TEXT } from '../constants'
 import type { DropPosition } from '../constants'
@@ -125,8 +125,9 @@ export function InlineChildRow({
   </div>
 }
 
-export function ProjectRow({
+export const ProjectRow = memo(function ProjectRow({
   row,
+  shortId,
   visuallyExpanded,
   showDownGuide,
   projects,
@@ -156,6 +157,7 @@ export function ProjectRow({
   onTreeKeyDown,
 }: {
   row: ProjectTreeRow
+  shortId: string | null
   visuallyExpanded: boolean
   showDownGuide: boolean
   projects: ProjectDto[]
@@ -523,6 +525,7 @@ export function ProjectRow({
             }}
             onDoubleClick={startRename}
           >{project.title}</button>
+          {shortId && <span className="project-short-id tabular-nums" title={`Disambiguator for duplicate project name (ID ${project.id})`}>{shortId}</span>}
           {inactiveLabel && <Badge tone="neutral">{inactiveLabel}</Badge>}
         </>}
       </div>
@@ -548,61 +551,80 @@ export function ProjectRow({
         />
 
         <div className="plan-slot">
-          {!isTerminal ? <button
-            type="button"
-            className={`plan-button ${project.plannedToday ? 'checked' : ''}`}
+          {!isTerminal ? <Tooltip
+            content={project.plannedToday ? 'Planned today · Click to remove from today\'s plan' : 'Add to today\'s plan'}
             disabled={planPending}
-            aria-busy={planPending}
-            aria-pressed={project.plannedToday}
-            onClick={toggleTodayPlan}
-            title={project.plannedToday ? 'Planned for today · Click to remove from today\'s plan' : 'Add to today\'s plan'}
           >
-            <ListChecksIcon size={12} strokeWidth={project.plannedToday ? 2.1 : 1.9} />
-            <span>{project.plannedToday ? 'Planned Today' : 'Plan Today'}</span>
-          </button> : project.plannedToday ? <Badge tone="primary" title="In Today's daily plan">
-            <ListChecksIcon size={10} strokeWidth={2.2} /><span>Planned</span>
-          </Badge> : null}
+            <button
+              type="button"
+              className={`plan-button ${project.plannedToday ? 'checked' : ''}`}
+              disabled={planPending}
+              aria-busy={planPending}
+              aria-pressed={project.plannedToday}
+              aria-label={project.plannedToday ? `Remove ${project.title} from today's plan` : `Plan ${project.title} for today`}
+              onClick={toggleTodayPlan}
+            >
+              <ListChecksIcon size={13} strokeWidth={project.plannedToday ? 2.15 : 1.9} />
+              <span className="row-toggle-label">{project.plannedToday ? 'Planned' : 'Plan'}</span>
+            </button>
+          </Tooltip> : project.plannedToday ? <Tooltip content="In Today's daily plan (read-only)">
+            <span className="row-readonly-pill tone-primary" role="status" aria-label="Planned for today">
+              <ListChecksIcon size={12} strokeWidth={2.2} />
+              <span className="row-toggle-label">Planned</span>
+            </span>
+          </Tooltip> : null}
         </div>
 
         <div className="progress-slot">
-          {!isTerminal ? <button
-            type="button"
-            className={`progress-button ${project.progressedToday ? 'checked' : ''}`}
+          {!isTerminal ? <Tooltip
+            content={project.progressedToday ? 'Logged today · Click to undo today\'s progress' : 'Log progress for today'}
             disabled={progressPending}
-            aria-busy={progressPending}
-            aria-pressed={project.progressedToday}
-            onClick={toggleTodayProgress}
-            title={project.progressedToday ? 'Logged today · Click to remove today\'s progress' : 'Log progress for today'}
           >
-            {project.progressedToday
-              ? <><CheckIcon size={12} strokeWidth={2.4} /><span>Logged Today</span></>
-              : <><PlusIcon size={12} strokeWidth={2.2} /><span>Log Today</span></>}
-          </button> : isArchived ? <button
-            type="button"
-            className="secondary-button btn-sm unarchive-quick-btn"
-            disabled={rowBusy}
-            onClick={() => void onAction(
-              () => api.unarchiveProject(project.id, project.version),
-              'Project unarchived',
-              { key: `${rowPrefix}archive`, invalidate: PROJECT_KEYS },
-            )}
-            title="Restore to active Projects tree"
-          >
-            <ArchiveRestoreIcon size={12} /><span>Unarchive</span>
-          </button> : project.progressedToday ? <Badge tone="progress" title="Progress logged today">
-            <CheckIcon size={10} strokeWidth={2.4} /><span>Logged</span>
-          </Badge> : null}
+            <button
+              type="button"
+              className={`progress-button ${project.progressedToday ? 'checked' : ''}`}
+              disabled={progressPending}
+              aria-busy={progressPending}
+              aria-pressed={project.progressedToday}
+              aria-label={project.progressedToday ? `Remove today's progress for ${project.title}` : `Log progress today for ${project.title}`}
+              onClick={toggleTodayProgress}
+            >
+              {project.progressedToday
+                ? <><CheckIcon size={13} strokeWidth={2.45} /><span className="row-toggle-label">Logged</span></>
+                : <><PlusIcon size={13} strokeWidth={2.2} /><span className="row-toggle-label">Log</span></>}
+            </button>
+          </Tooltip> : isArchived ? <Tooltip content="Restore to active Projects tree" disabled={rowBusy}>
+            <button
+              type="button"
+              className="secondary-button unarchive-quick-btn"
+              disabled={rowBusy}
+              aria-label={`Unarchive ${project.title}`}
+              onClick={() => void onAction(
+                () => api.unarchiveProject(project.id, project.version),
+                'Project unarchived',
+                { key: `${rowPrefix}archive`, invalidate: PROJECT_KEYS },
+              )}
+            >
+              <ArchiveRestoreIcon size={13} /><span className="row-toggle-label">Restore</span>
+            </button>
+          </Tooltip> : project.progressedToday ? <Tooltip content="Progress logged today (read-only)">
+            <span className="row-readonly-pill tone-progress" role="status" aria-label="Progress logged today">
+              <CheckIcon size={12} strokeWidth={2.45} />
+              <span className="row-toggle-label">Logged</span>
+            </span>
+          </Tooltip> : null}
         </div>
 
         <div className="row-quick-actions">
-          {!isArchived && <button
-            type="button"
-            className="icon-button add-child-button"
-            disabled={rowBusy}
-            aria-label={`Add child project under ${project.title}`}
-            title="Add child project"
-            onClick={() => onStartAddChild(project.id)}
-          ><PlusIcon size={15} /></button>}
+          {!isArchived && <Tooltip content="Add child project" disabled={rowBusy}>
+            <button
+              type="button"
+              className="icon-button add-child-button"
+              disabled={rowBusy}
+              aria-label={`Add child project under ${project.title}`}
+              onClick={() => onStartAddChild(project.id)}
+            ><PlusIcon size={15} /></button>
+          </Tooltip>}
           <ActionMenu label={`More actions for ${project.title}`} items={menuItems} disabled={rowBusy} contextAnchor={contextAnchor} onContextClose={closeContext} />
         </div>
       </div>
@@ -612,7 +634,7 @@ export function ProjectRow({
     {dialog === 'move' && <MoveProjectDialog project={project} projects={projects} onClose={closeDialog} onSubmit={(targetParentId) => onAction(() => api.moveProject(project.id, targetParentId, project.version), 'Project moved', { key: `${rowPrefix}move`, invalidate: PROJECT_KEYS })} />}
     {dialog === 'trash' && <ProjectTrashDialog project={project} onAction={onAction} onClose={closeDialog} />}
   </div>
-}
+})
 
 function ProjectTrashDialog({ project, onAction, onClose }: { project: ProjectDto; onAction: ActionRunner; onClose: () => void }) {
   const preview = useQuery({ queryKey: ['trashPreview', project.id], queryFn: () => api.previewProjectTrash(project.id), staleTime: 0, retry: false })

@@ -100,12 +100,32 @@
 .filter-chip-group {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   flex-wrap: wrap;
 }
 
+.filter-status-segmented {
+  padding: 2px;
+}
+
+.filter-status-segmented button {
+  min-height: 26px;
+  padding: 0 9px;
+  gap: 5px;
+}
+
+.filter-inline-count {
+  font-size: var(--font-size-2xs);
+  font-weight: 600;
+  color: var(--color-text-muted);
+}
+
+.filter-status-segmented button[aria-pressed="true"] .filter-inline-count {
+  color: var(--color-primary);
+}
+
 .filter-chip {
-  height: 28px;
+  height: 30px;
   padding: 0 10px;
   display: inline-flex;
   align-items: center;
@@ -132,8 +152,41 @@
   font-weight: 600;
 }
 
+.filter-caret {
+  transition: transform var(--transition-fast);
+}
+.filter-caret.open {
+  transform: rotate(180deg);
+}
+
+.filter-today-menu {
+  min-width: 210px;
+}
+
+.filter-today-item {
+  justify-content: flex-start;
+}
+
+.filter-today-item.is-selected {
+  color: var(--color-primary);
+  font-weight: 600;
+}
+
+.filter-today-check {
+  width: 14px;
+  height: 14px;
+  display: inline-grid;
+  place-items: center;
+  flex: 0 0 auto;
+  color: var(--color-primary);
+}
+
+.filter-today-label {
+  flex: 1;
+}
+
 .inactive-threshold-select {
-  height: 28px;
+  height: 30px;
   padding: 0 8px;
   border: 1px solid var(--color-border);
   border-radius: var(--radius-md);
@@ -187,12 +240,6 @@
 
 .archived-badge {
   gap: 4px;
-}
-
-.unarchive-quick-btn {
-  height: 24px;
-  padding: 0 8px;
-  font-size: var(--font-size-xs);
 }
 
 /* Project Tree Container */
@@ -343,6 +390,7 @@
   justify-content: flex-end;
   flex: 0 0 auto;
   align-self: stretch;
+  -webkit-user-select: none;
   user-select: none;
 }
 .tree-guides {
@@ -418,6 +466,19 @@
   text-decoration-color: var(--color-border-strong);
 }
 
+.project-short-id {
+  flex: 0 0 auto;
+  padding: 1px 5px;
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-subtle);
+  border: 1px solid var(--color-border-subtle);
+  color: var(--color-text-muted);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: var(--font-size-2xs);
+  line-height: 1.3;
+  white-space: nowrap;
+}
+
 .depth-label {
   flex: 0 0 auto;
   padding: 1px 6px;
@@ -431,19 +492,25 @@
   margin-left: auto;
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   flex: 0 0 auto;
 }
 
 .project-meta-slot {
+  min-width: 118px;
   display: flex;
   align-items: center;
+  justify-content: flex-end;
   gap: 6px;
   flex: 0 0 auto;
 }
 
 .terminal-date-badge {
+  min-width: 112px;
   padding: 2px 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   border-radius: var(--radius-full);
   background: var(--color-canceled-soft);
   color: var(--color-canceled);
@@ -509,30 +576,67 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* Daily Plan Status & Hover/Focus Plan Action Slot (Fixed width to align across rows) */
-.plan-slot {
-  width: 124px;
-  flex: 0 0 124px;
+/* Compact Icon-First Daily Plan & Progress Slots (Zero Layout Shift) */
+.plan-slot,
+.progress-slot {
+  width: 84px;
+  flex: 0 0 84px;
   display: flex;
   justify-content: flex-end;
+  align-items: center;
 }
 
-.plan-button {
-  width: 100%;
-  min-height: 27px;
+.row-toggle-label {
+  display: inline-block;
+  max-width: 0;
+  opacity: 0;
+  margin-left: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  transition: max-width var(--transition-fast), opacity var(--transition-fast), margin-left var(--transition-fast);
+}
+
+.project-row:hover .row-toggle-label,
+.project-row:focus-within .row-toggle-label {
+  max-width: 58px;
+  opacity: 1;
+  margin-left: 4px;
+}
+
+.plan-button,
+.progress-button,
+.unarchive-quick-btn,
+.row-readonly-pill {
+  min-width: 28px;
+  height: 28px;
+  padding: 0 7px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 5px;
-  padding: 0 9px;
-  border: 1px solid var(--color-border-strong);
+  border: 1px solid transparent;
   border-radius: var(--radius-md);
-  color: var(--color-text-secondary);
-  background: var(--color-surface);
-  font-size: var(--font-size-sm);
+  font-size: var(--font-size-xs);
   font-weight: 500;
+  line-height: 1;
   white-space: nowrap;
-  transition: opacity var(--transition-fast), background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast);
+  transition: opacity var(--transition-fast), background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast), padding var(--transition-fast);
+}
+
+.project-row:hover .plan-button,
+.project-row:focus-within .plan-button,
+.project-row:hover .progress-button,
+.project-row:focus-within .progress-button,
+.project-row:hover .unarchive-quick-btn,
+.project-row:focus-within .unarchive-quick-btn,
+.project-row:hover .row-readonly-pill,
+.project-row:focus-within .row-readonly-pill {
+  padding: 0 9px;
+}
+
+.plan-button {
+  color: var(--color-text-secondary);
+  border-color: var(--color-border);
+  background: var(--color-surface);
 }
 
 .project-row .plan-button:not(.checked) {
@@ -577,54 +681,17 @@
   color: var(--color-primary);
 }
 
-/* Daily Progress Status & Hover/Focus Log Action Slot (Fixed width to align across rows) */
-.progress-slot {
-  width: 112px;
-  flex: 0 0 112px;
-  display: flex;
-  justify-content: flex-end;
-}
-
 .progress-button {
-  width: 100%;
-  min-height: 27px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 5px;
-  padding: 0 9px;
-  border: 1px solid var(--color-border-strong);
-  border-radius: var(--radius-md);
-  color: var(--color-text-primary);
-  background: var(--color-surface);
-  font-size: var(--font-size-sm);
-  font-weight: 500;
-  white-space: nowrap;
-  transition: opacity var(--transition-fast), background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast);
-}
-
-.project-row .progress-button:not(.checked) {
-  opacity: 0;
-  pointer-events: none;
-}
-
-.project-row:hover .progress-button:not(.checked),
-.project-row:focus-within .progress-button:not(.checked),
-.project-row .progress-button:not(.checked)[aria-busy="true"] {
-  opacity: 1;
-  pointer-events: auto;
-}
-
-.project-row:hover .progress-button:not(.checked):disabled,
-.project-row:focus-within .progress-button:not(.checked):disabled,
-.project-row .progress-button:not(.checked)[aria-busy="true"]:disabled {
-  opacity: .5;
+  color: var(--color-text-muted);
+  border-color: var(--color-border);
+  background: transparent;
 }
 
 .project-row:hover .progress-button:not(.checked):not(:disabled),
 .project-row:focus-within .progress-button:not(.checked):not(:disabled) {
   border-color: var(--color-primary);
   color: var(--color-primary);
+  background: var(--color-surface);
 }
 
 .project-row .progress-button:not(.checked):hover:not(:disabled) {
@@ -649,6 +716,29 @@
   border-color: var(--color-progress);
   background: var(--color-progress-soft);
   color: var(--color-progress);
+}
+
+.row-readonly-pill {
+  cursor: default;
+  font-weight: 500;
+}
+.row-readonly-pill.tone-progress {
+  color: var(--color-progress);
+  background: var(--color-progress-soft);
+  border-color: var(--color-progress-border);
+  border-style: dashed;
+  opacity: .8;
+}
+.row-readonly-pill.tone-primary {
+  color: var(--color-primary);
+  background: var(--color-primary-soft);
+  border-color: var(--color-primary-ring);
+  border-style: dashed;
+  opacity: .8;
+}
+
+.unarchive-quick-btn {
+  min-height: 28px;
 }
 
 /* Hover / Focus Quick Action Slot (Reserved Fixed Width -> Zero Layout Shift) */
@@ -702,7 +792,7 @@
 
 /* Project Detail SidePanel */
 .detail-panel-title {
-  font-size: 17px;
+  font-size: var(--font-size-xl);
   font-weight: 600;
   line-height: 1.35;
   color: var(--color-text-primary);
@@ -807,14 +897,18 @@
   font-variant-numeric: tabular-nums;
 }
 
-:root[data-font-scale="lg"] .plan-slot {
-  width: 132px;
-  flex-basis: 132px;
+:root[data-font-scale="lg"] .project-meta-slot {
+  min-width: 128px;
 }
 
+:root[data-font-scale="lg"] .terminal-date-badge {
+  min-width: 122px;
+}
+
+:root[data-font-scale="lg"] .plan-slot,
 :root[data-font-scale="lg"] .progress-slot {
-  width: 120px;
-  flex-basis: 120px;
+  width: 92px;
+  flex-basis: 92px;
 }
 
 @media (hover: none) {
@@ -837,7 +931,26 @@
 }
 
 @media (max-width: 900px) {
+  .project-meta-slot { min-width: 0; }
   .terminal-date-badge { display: none; }
+  .plan-slot,
+  .progress-slot { width: 32px; flex-basis: 32px; }
+  .project-row:hover .row-toggle-label,
+  .project-row:focus-within .row-toggle-label {
+    max-width: 0;
+    opacity: 0;
+    margin-left: 0;
+  }
+  .project-row:hover .plan-button,
+  .project-row:focus-within .plan-button,
+  .project-row:hover .progress-button,
+  .project-row:focus-within .progress-button,
+  .project-row:hover .unarchive-quick-btn,
+  .project-row:focus-within .unarchive-quick-btn,
+  .project-row:hover .row-readonly-pill,
+  .project-row:focus-within .row-readonly-pill {
+    padding: 0 7px;
+  }
 }
 
 @media (max-width: 680px) {
@@ -845,8 +958,4 @@
   .projects-toolbar-right { justify-content: stretch; }
   .project-search-box,
   .create-bar { flex: 1 1 100%; width: 100%; max-width: none; }
-  .plan-slot { width: 112px; flex-basis: 112px; }
-  .progress-slot { width: 96px; flex-basis: 96px; }
-  .plan-button,
-  .progress-button { padding: 0 6px; gap: 4px; }
 }

@@ -24,6 +24,12 @@
 }
 .primary-button:hover:not(:disabled) { background: var(--color-primary-hover); }
 .primary-button:active:not(:disabled) { background: var(--color-primary-active); }
+.primary-button:disabled {
+  opacity: 1;
+  color: var(--color-disabled-text);
+  background: var(--color-disabled-bg);
+  border-color: var(--color-disabled-border);
+}
 
 .secondary-button {
   color: var(--color-text-primary);
@@ -33,6 +39,12 @@
 .secondary-button:hover:not(:disabled) {
   border-color: var(--color-border-strong);
   background: var(--color-surface-hover);
+}
+.secondary-button:disabled {
+  opacity: 1;
+  color: var(--color-disabled-text);
+  background: var(--color-surface-subtle);
+  border-color: var(--color-border-subtle);
 }
 
 .ghost-button {
@@ -49,6 +61,12 @@
   background: var(--color-danger-fill, var(--color-danger));
 }
 .danger-button:hover:not(:disabled) { background: var(--color-danger-hover); }
+.danger-button:disabled {
+  opacity: 1;
+  color: var(--color-disabled-text);
+  background: var(--color-disabled-bg);
+  border-color: var(--color-disabled-border);
+}
 
 .btn-sm {
   min-height: var(--control-height-sm);
@@ -156,7 +174,7 @@
 .status-icon.status-completed {
   border: 1.5px solid var(--color-completed-accent);
   background: var(--color-completed-accent);
-  color: #ffffff;
+  color: var(--color-primary-ink);
 }
 .status-icon.status-canceled {
   border: 1.5px solid var(--color-canceled-icon);
@@ -183,6 +201,7 @@
   border-radius: var(--radius-lg);
   background: var(--color-surface-subtle);
   gap: 2px;
+  -webkit-user-select: none;
   user-select: none;
 }
 .segmented button {
@@ -321,7 +340,7 @@
 }
 
 .side-panel-heading h2 {
-  font-size: 15px;
+  font-size: var(--font-size-lg);
   font-weight: 600;
   color: var(--color-text-primary);
   overflow: hidden;
@@ -401,6 +420,7 @@
   place-items: center;
   padding: 24px;
   background: var(--backdrop);
+  -webkit-backdrop-filter: blur(2px);
   backdrop-filter: blur(2px);
   animation: backdrop-in var(--transition-fast);
 }
@@ -426,7 +446,7 @@
 }
 .modal-heading h2 {
   min-width: 0;
-  font-size: 17px;
+  font-size: var(--font-size-xl);
   font-weight: 600;
   overflow-wrap: anywhere;
 }
@@ -522,9 +542,240 @@ select.form-input { text-overflow: ellipsis; }
   box-shadow: 0 0 0 3px var(--color-primary-ring);
   outline: none;
 }
-.inline-edit-input.compact { height: 25px; padding: 2px 7px; font-size: 12.5px; }
+.inline-edit-input.compact { height: 25px; padding: 2px 7px; font-size: var(--font-size-sm); }
 .inline-confirm-btn { color: var(--color-primary); width: 26px; height: 26px; }
 .inline-confirm-btn:hover:not(:disabled) { background: var(--color-primary-soft); }
 .inline-cancel-btn { width: 26px; height: 26px; }
 .inline-confirm-btn.compact, .inline-cancel-btn.compact { width: 22px; height: 22px; }
 .inline-error { color: var(--color-danger); font-size: var(--font-size-xs); line-height: 1.35; }
+
+/* Tooltip */
+.ui-tooltip {
+  position: fixed;
+  z-index: 80;
+  max-width: min(300px, calc(100vw - 16px));
+  padding: 5px 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid var(--color-tooltip-border);
+  border-radius: var(--radius-md);
+  background: var(--color-tooltip-bg);
+  color: var(--color-tooltip-ink);
+  font-size: var(--font-size-xs);
+  font-weight: 500;
+  line-height: 1.35;
+  box-shadow: var(--shadow-floating);
+  pointer-events: none;
+  animation: backdrop-in var(--transition-fast);
+}
+.ui-tooltip-text {
+  overflow-wrap: anywhere;
+}
+.ui-tooltip-kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 17px;
+  padding: 0 4px;
+  border-radius: 3px;
+  background: rgb(255 255 255 / .14);
+  color: inherit;
+  font-family: inherit;
+  font-size: var(--font-size-2xs);
+  font-weight: 600;
+  line-height: 1;
+  flex-shrink: 0;
+}
+
+/* Shortcuts Overlay Modal */
+.shortcuts-modal {
+  width: min(560px, 100%);
+}
+.shortcuts-modal-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.shortcuts-modal-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.shortcuts-modal-heading {
+  font-size: var(--font-size-xs);
+  font-weight: 600;
+  letter-spacing: .04em;
+  text-transform: uppercase;
+  color: var(--color-text-muted);
+}
+.shortcuts-modal-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-top: 18px;
+  padding-top: 12px;
+  border-top: 1px solid var(--color-border-subtle);
+}
+.shortcuts-modal-footer .muted {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.shortcuts-modal-footer kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border: 1px solid var(--color-border-strong);
+  border-radius: 4px;
+  background: var(--color-surface-subtle);
+  color: var(--color-text-primary);
+  font-family: inherit;
+  font-size: var(--font-size-xs);
+  font-weight: 600;
+}
+
+/* Themed DateField & Mini-Month Popover */
+.date-field-trigger {
+  min-height: var(--control-height);
+  padding: 0 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  color: var(--color-text-primary);
+  background: var(--color-surface);
+  font-size: var(--font-size-md);
+  font-weight: 500;
+  white-space: nowrap;
+  transition: border-color var(--transition-fast), background-color var(--transition-fast), box-shadow var(--transition-fast);
+}
+.date-field-trigger:hover:not(:disabled) {
+  border-color: var(--color-border-strong);
+  background: var(--color-surface-hover);
+}
+.date-field-trigger.is-open,
+.date-field-trigger:focus-visible {
+  border-color: var(--color-primary);
+  box-shadow: 0 0 0 3px var(--color-primary-ring);
+  outline: none;
+}
+.date-field-trigger.form-input {
+  width: 100%;
+  justify-content: flex-start;
+}
+.date-field-icon {
+  color: var(--color-text-secondary);
+  flex-shrink: 0;
+}
+.date-field-value {
+  flex: 1 1 auto;
+  text-align: left;
+}
+.date-field-caret {
+  color: var(--color-text-muted);
+  flex-shrink: 0;
+  transition: transform var(--transition-fast);
+}
+.date-field-caret.open {
+  transform: rotate(180deg);
+}
+
+.date-field-popover {
+  position: fixed;
+  z-index: 75;
+  width: 268px;
+  padding: 10px;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface-elevated);
+  color: var(--color-text-primary);
+  box-shadow: var(--shadow-floating);
+  animation: menu-in var(--transition-fast);
+}
+.date-field-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+.date-field-month {
+  font-size: var(--font-size-md);
+  font-weight: 600;
+  color: var(--color-text-primary);
+}
+.date-field-nav {
+  width: 26px;
+  height: 26px;
+}
+.date-field-weekdays,
+.date-field-grid {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 2px;
+}
+.date-field-weekdays {
+  margin-bottom: 4px;
+  text-align: center;
+  color: var(--color-text-muted);
+  font-size: var(--font-size-2xs);
+  font-weight: 600;
+  -webkit-user-select: none;
+  user-select: none;
+}
+.date-field-day,
+.date-field-spacer {
+  height: 30px;
+  display: grid;
+  place-items: center;
+  border-radius: var(--radius-md);
+}
+.date-field-day {
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--color-text-primary);
+  font-size: var(--font-size-sm);
+  font-variant-numeric: tabular-nums;
+  transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast);
+}
+.date-field-day:hover:not(:disabled) {
+  background: var(--color-surface-hover);
+  border-color: var(--color-border-strong);
+}
+.date-field-day.is-today {
+  border-color: var(--color-primary);
+  color: var(--color-primary);
+  font-weight: 600;
+}
+.date-field-day.is-selected {
+  background: var(--color-primary-fill, var(--color-primary));
+  border-color: var(--color-primary-fill, var(--color-primary));
+  color: var(--color-primary-ink);
+  font-weight: 600;
+}
+.date-field-day.is-selected:hover:not(:disabled) {
+  background: var(--color-primary-hover);
+  border-color: var(--color-primary-hover);
+}
+.date-field-day:disabled {
+  opacity: .32;
+}
+.date-field-footer {
+  margin-top: 8px;
+  padding-top: 6px;
+  border-top: 1px solid var(--color-border-subtle);
+  display: flex;
+  justify-content: center;
+}
+.date-field-today-btn {
+  padding: 3px 8px;
+  font-size: var(--font-size-xs);
+}

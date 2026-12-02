@@ -1842,17 +1842,29 @@ fn hard_delete_project_cascades_plan_entries() {
 }
 
 #[test]
-fn reorder_daily_plan_requires_exact_id_set() {
-    let mut connection = test_connection();
+fn reorder_daily_plan_requires_exact_id_set_and_persists_group_order() {
+    let path =
+        std::env::temp_dir().join(format!("branchtrace-plan-order-{}.sqlite3", Uuid::new_v4()));
+    let mut connection = initialize_connection(&path).unwrap();
     let today = NaiveDate::from_ymd_opt(2026, 11, 30).unwrap();
     let p1 = create_project(&mut connection, "First", None).unwrap();
     let p2 = create_project(&mut connection, "Second", None).unwrap();
-    let p3 = create_project(&mut connection, "Third", None).unwrap();
+    let logged = create_project(&mut connection, "Logged", None).unwrap();
+    let extra = create_project(&mut connection, "Extra", None).unwrap();
 
     add_projects_to_plan_on(
         &mut connection,
         None,
-        vec![p1.id.clone(), p2.id.clone()],
+        vec![p1.id.clone(), logged.id.clone(), p2.id.clone()],
+        today,
+    )
+    .unwrap();
+    set_project_progress_on(
+        &mut connection,
+        &logged.id,
+        None,
+        true,
+        logged.version,
         today,
     )
     .unwrap();
@@ -1868,7 +1880,7 @@ fn reorder_daily_plan_requires_exact_id_set() {
         reorder_daily_plan_on(
             &mut connection,
             None,
-            vec![p1.id.clone(), p2.id.clone(), p3.id.clone()],
+            vec![p1.id.clone(), logged.id.clone(), p2.id.clone(), extra.id],
             today
         )
         .unwrap_err()
@@ -1876,21 +1888,31 @@ fn reorder_daily_plan_requires_exact_id_set() {
         ErrorCode::ReorderMembershipMismatch
     );
 
-    let reordered = reorder_daily_plan_on(
+    reorder_daily_plan_on(
         &mut connection,
         None,
-        vec![p2.id.clone(), p1.id.clone()],
+        vec![p2.id.clone(), logged.id.clone(), p1.id.clone()],
         today,
     )
     .unwrap();
+    drop(connection);
+
+    let connection = initialize_connection(&path).unwrap();
+    let reopened = get_daily_plan_on(&connection, None, today).unwrap();
     assert_eq!(
-        reordered
+        reopened
             .items
             .iter()
-            .map(|i| i.project.project_id.as_str())
+            .map(|item| (item.project.project_id.as_str(), item.progressed_on_date))
             .collect::<Vec<_>>(),
-        vec![p2.id.as_str(), p1.id.as_str()]
+        vec![
+            (p2.id.as_str(), false),
+            (logged.id.as_str(), true),
+            (p1.id.as_str(), false)
+        ]
     );
+    drop(connection);
+    std::fs::remove_file(path).unwrap();
 }
 
 #[test]

@@ -3,6 +3,7 @@
 
   /* Typography */
   --font-sans: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, "PingFang SC", "Microsoft YaHei", sans-serif;
+  --font-size-2xs: 10px;
   --font-size-xs: 11px;
   --font-size-sm: 12px;
   --font-size-md: 13px;
@@ -58,9 +59,20 @@
   --color-surface-elevated: #ffffff;
   --color-surface-subtle: #f8faf9;
   --color-surface-hover: #f0f4f2;
+  --color-calendar-weekend: #f5f8f6;
+  --color-calendar-outside: #edf1ef;
   --color-border: #dde5e0;
   --color-border-subtle: #ebf0ed;
   --color-border-strong: #c5d2cb;
+
+  /* Disabled & Tooltip */
+  --color-disabled-bg: #e6ece9;
+  --color-disabled-text: #73827b;
+  --color-disabled-border: #d2dcd6;
+  --color-on-accent: #ffffff;
+  --color-tooltip-bg: #1e2d26;
+  --color-tooltip-ink: #f3f8f5;
+  --color-tooltip-border: rgb(255 255 255 / .08);
 
   /* Text Hierarchy (WCAG AA contrast targets) */
   --color-text-primary: #24352e;
@@ -129,9 +141,20 @@
   --color-surface-elevated: #202c26;
   --color-surface-subtle: #151e19;
   --color-surface-hover: #223029;
+  --color-calendar-weekend: #161f1a;
+  --color-calendar-outside: #101613;
   --color-border: #2c3b33;
   --color-border-subtle: #222f28;
   --color-border-strong: #435a4e;
+
+  /* Disabled & Tooltip */
+  --color-disabled-bg: #232f29;
+  --color-disabled-text: #708279;
+  --color-disabled-border: #2e3d35;
+  --color-on-accent: #1a1208;
+  --color-tooltip-bg: #283730;
+  --color-tooltip-ink: #eef5f1;
+  --color-tooltip-border: #3d5247;
 
   /* Text Hierarchy */
   --color-text-primary: #e8f0eb;
@@ -195,6 +218,7 @@
 
 /* Font Scale */
 :root[data-font-scale="sm"] {
+  --font-size-2xs: 9.5px;
   --font-size-xs: 10.5px;
   --font-size-sm: 11.5px;
   --font-size-md: 12.25px;
@@ -205,6 +229,7 @@
 }
 
 :root[data-font-scale="lg"] {
+  --font-size-2xs: 11px;
   --font-size-xs: 12px;
   --font-size-sm: 13px;
   --font-size-md: 14px;

@@ -1,14 +1,17 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { KeyboardEvent } from 'react'
+import { createPortal } from 'react-dom'
 import { useQueries } from '@tanstack/react-query'
 import { api } from '../api'
-import { ArchiveIcon, CloseIcon, CollapseAllIcon, ExpandAllIcon, PlusIcon, SearchIcon } from '../components/icons'
-import { EmptyState } from '../components/ui'
+import { ArchiveIcon, CheckIcon, ChevronDownIcon, CloseIcon, CollapseAllIcon, ExpandAllIcon, PlusIcon, SearchIcon } from '../components/icons'
+import { EmptyState, Tooltip } from '../components/ui'
 import type { ActionRunner } from '../components/ui'
 import type { DropPosition } from '../constants'
 import {
   buildProgressDatesMapFromWeeks,
   collectAncestorIds,
+  computeDuplicateProjectShortIds,
+  computeProjectFilterCounts,
   filterProjectTree,
 } from '../project-filters'
 import type { ProjectFilter } from '../project-filters'
@@ -16,20 +19,26 @@ import { buildProjectDisplayItems, computeReorderedIds, createProjectTree, MAX_T
 import type { ProjectTreeRow } from '../project-tree'
 import { EXPAND_KEYS, PROJECT_KEYS } from '../query-keys'
 import { useAppSettingsContext } from '../SettingsContext'
-import type { InactiveThresholdDays, ISODate, ProjectDto } from '../types'
+import type { DailyWeekDto, InactiveThresholdDays, ISODate, ProjectDto } from '../types'
 import { getRecentWeekStarts } from '../ui-format'
 import { InlineChildRow, ProjectRow } from './ProjectRow'
 import type { DragProjectState } from './ProjectRow'
 
-const FILTER_OPTIONS: readonly { value: ProjectFilter; label: string }[] = [
+const STATUS_FILTER_OPTIONS: readonly { value: Extract<ProjectFilter, 'all' | 'active' | 'completed' | 'canceled'>; label: string }[] = [
   { value: 'all', label: 'All' },
   { value: 'active', label: 'Active' },
   { value: 'completed', label: 'Completed' },
   { value: 'canceled', label: 'Canceled' },
-  { value: 'planned-today', label: 'Planned Today' },
-  { value: 'logged-today', label: 'Logged Today' },
-  { value: 'not-logged-today', label: 'Not Logged Today' },
-  { value: 'inactive', label: 'Inactive' },
+]
+
+const TODAY_FILTER_OPTIONS: readonly {
+  value: Extract<ProjectFilter, 'planned-today' | 'logged-today' | 'not-logged-today'>
+  label: string
+  shortLabel: string
+}[] = [
+  { value: 'planned-today', label: 'Planned Today', shortLabel: 'Planned' },
+  { value: 'logged-today', label: 'Logged Today', shortLabel: 'Logged' },
+  { value: 'not-logged-today', label: 'Not Logged Today', shortLabel: 'Not Logged' },
 ]
 
 export function ProjectView({
@@ -138,14 +147,35 @@ export function ProjectView({
       staleTime: 30_000,
     })),
   })
+  const weekDataRef = useRef<(DailyWeekDto | undefined)[]>([])
+  const currentWeekData = weekQueries.map((q) => q.data)
+  if (
+    currentWeekData.length !== weekDataRef.current.length
+    || currentWeekData.some((item, index) => item !== weekDataRef.current[index])
+  ) {
+    weekDataRef.current = currentWeekData
+  }
+  const stableWeekData = weekDataRef.current
   const progressDatesByProject = useMemo(
-    () => buildProgressDatesMapFromWeeks(weekQueries.map((q) => q.data)),
-    [weekQueries],
+    () => buildProgressDatesMapFromWeeks(stableWeekData),
+    [stableWeekData],
+  )
+
+  const filterCounts = useMemo(
+    () => computeProjectFilterCounts(projects, today, inactiveDays),
+    [projects, today, inactiveDays],
   )
 
   const filtered = useMemo(
     () => filterProjectTree(projects, { query: searchQuery, filter, today, inactiveDays }),
     [projects, searchQuery, filter, today, inactiveDays],
+  )
+
+  const shortIdsByProject = useMemo(
+    () => computeDuplicateProjectShortIds(
+      filter === 'archived' ? projects : projects.filter((item) => !item.archivedAt),
+    ),
+    [projects, filter],
   )
 
   const tempExpandedIds = useMemo(() => {
@@ -237,7 +267,7 @@ export function ProjectView({
     }
   }, [rows, focusProjectRow, onAction])
 
-  const reorder = async (parentId: string | null, fromId: string, targetId: string, position: DropPosition) => {
+  const reorder = useCallback(async (parentId: string | null, fromId: string, targetId: string, position: DropPosition) => {
     if (pendingKey !== null || filtered.isFiltered) return
     const siblingIds = (grouped.get(parentId) ?? []).map((item) => item.id)
     const nextIds = computeReorderedIds(siblingIds, fromId, targetId, position)
@@ -247,12 +277,19 @@ export function ProjectView({
       'Project order saved',
       { key: `project:${fromId}:reorder`, invalidate: PROJECT_KEYS },
     )
-  }
+  }, [pendingKey, filtered.isFiltered, grouped, onAction])
+
+  const stopAddChild = useCallback(() => setAddingChildParentId(null), [])
 
   const createRoot = async () => {
-    if (creatingRoot || loading || !newTitle.trim()) return
+    if (creatingRoot || loading) return
+    const trimmed = newTitle.trim()
+    if (!trimmed) {
+      createInputRef.current?.focus({ preventScroll: true })
+      return
+    }
     const result = await onAction(
-      () => api.createProject(newTitle.trim()),
+      () => api.createProject(trimmed),
       'Project created',
       { key: 'project:create-root', invalidate: PROJECT_KEYS },
     )
@@ -355,22 +392,45 @@ export function ProjectView({
             placeholder="New project… (N)"
             aria-label="New top-level project"
           />
-          <button type="submit" className="primary-button" disabled={creatingRoot || loading || !newTitle.trim()}>
-            <PlusIcon size={14} /><span>{creatingRoot ? 'Adding…' : 'New Project'}</span>
-          </button>
+          <Tooltip content={newTitle.trim() ? 'Create top-level project' : 'Focus quick-add input'} shortcut={settings.singleKeyShortcuts ? 'N' : '⌘/Ctrl+N'} disabled={creatingRoot || loading}>
+            <button type="submit" className="primary-button" disabled={creatingRoot || loading}>
+              <PlusIcon size={14} /><span>{creatingRoot ? 'Adding…' : 'New Project'}</span>
+            </button>
+          </Tooltip>
         </form>
       </div>
     </div>
 
     <div className="project-filter-bar" role="region" aria-label="Project filters">
-      <div className="filter-chip-group" role="group" aria-label="Filter projects">
-        {FILTER_OPTIONS.map((option) => <button
-          key={option.value}
+      <div className="filter-chip-group">
+        <div className="segmented filter-status-segmented" role="group" aria-label="Filter by status">
+          {STATUS_FILTER_OPTIONS.map((option) => <button
+            key={option.value}
+            type="button"
+            aria-pressed={filter === option.value}
+            onClick={() => { filterTouchedRef.current = true; setFilter(option.value) }}
+          >
+            <span>{option.label}</span>
+            <span className="filter-inline-count tabular-nums">{filterCounts[option.value]}</span>
+          </button>)}
+        </div>
+
+        <TodayFilterMenu
+          filter={filter}
+          counts={filterCounts}
+          onSelect={(next) => { filterTouchedRef.current = true; setFilter(next) }}
+        />
+
+        <button
           type="button"
-          className={`filter-chip ${filter === option.value ? 'active' : ''}`}
-          aria-pressed={filter === option.value}
-          onClick={() => { filterTouchedRef.current = true; setFilter(option.value) }}
-        >{option.label}</button>)}
+          className={`filter-chip ${filter === 'inactive' ? 'active' : ''}`}
+          aria-pressed={filter === 'inactive'}
+          onClick={() => { filterTouchedRef.current = true; setFilter(filter === 'inactive' ? 'all' : 'inactive') }}
+        >
+          <span>Inactive</span>
+          <span className="filter-chip-count tabular-nums">{filterCounts.inactive}</span>
+        </button>
+
         {filter === 'inactive' && <select
           className="inactive-threshold-select"
           aria-label="Inactivity threshold"
@@ -381,18 +441,21 @@ export function ProjectView({
           <option value={14}>No activity in 14d</option>
           <option value={30}>No activity in 30d</option>
         </select>}
+
         <span className="filter-chip-divider" aria-hidden="true" />
-        <button
-          type="button"
-          className={`filter-chip filter-chip-archived ${filter === 'archived' ? 'active' : ''}`}
-          aria-pressed={filter === 'archived'}
-          onClick={() => { filterTouchedRef.current = true; setFilter(filter === 'archived' ? 'all' : 'archived') }}
-          title="View archived completed projects"
-        >
-          <ArchiveIcon size={12} />
-          <span>Archived</span>
-          {filtered.archivedCount > 0 && <span className="filter-chip-count tabular-nums">{filtered.archivedCount}</span>}
-        </button>
+
+        <Tooltip content="View archived completed projects">
+          <button
+            type="button"
+            className={`filter-chip filter-chip-archived ${filter === 'archived' ? 'active' : ''}`}
+            aria-pressed={filter === 'archived'}
+            onClick={() => { filterTouchedRef.current = true; setFilter(filter === 'archived' ? 'all' : 'archived') }}
+          >
+            <ArchiveIcon size={12} />
+            <span>Archived</span>
+            <span className="filter-chip-count tabular-nums">{filterCounts.archived}</span>
+          </button>
+        </Tooltip>
       </div>
       {filtered.isFiltered && <button type="button" className="ghost-button btn-sm" onClick={clearFilters}>Clear Filters</button>}
     </div>
@@ -432,6 +495,7 @@ export function ProjectView({
           ? <ProjectRow
             key={item.row.project.id}
             row={item.row}
+            shortId={shortIdsByProject.get(item.row.project.id) ?? null}
             visuallyExpanded={item.visuallyExpanded}
             showDownGuide={item.showDownGuide}
             projects={projects}
@@ -452,7 +516,7 @@ export function ProjectView({
             onOpenCalendar={onOpenCalendar}
             addingChild={addingChildParentId === item.row.project.id}
             onStartAddChild={setAddingChildParentId}
-            onStopAddChild={() => setAddingChildParentId(null)}
+            onStopAddChild={stopAddChild}
             onDragStart={setDragState}
             onDragEnd={clearDrag}
             onDragHover={handleDragHover}
@@ -467,9 +531,153 @@ export function ProjectView({
             continuationDepths={item.continuationDepths}
             submitting={pendingKey === `project:${item.parent.id}:child`}
             onAction={onAction}
-            onClose={() => setAddingChildParentId(null)}
+            onClose={stopAddChild}
           />)}
       </div>}
     </div>
   </section>
+}
+
+function TodayFilterMenu({
+  filter,
+  counts,
+  onSelect,
+}: {
+  filter: ProjectFilter
+  counts: Record<ProjectFilter, number>
+  onSelect: (next: ProjectFilter) => void
+}) {
+  const [open, setOpen] = useState(false)
+  const [position, setPosition] = useState<{ top: number; left: number } | null>(null)
+  const triggerRef = useRef<HTMLButtonElement>(null)
+  const menuRef = useRef<HTMLDivElement>(null)
+  const id = useId()
+
+  const activeOption = TODAY_FILTER_OPTIONS.find((option) => option.value === filter) ?? null
+
+  useLayoutEffect(() => {
+    if (!open || !menuRef.current) return
+    const reposition = () => {
+      if (!triggerRef.current || !menuRef.current) return
+      const anchor = triggerRef.current.getBoundingClientRect()
+      const bounds = menuRef.current.getBoundingClientRect()
+      const top = anchor.bottom + bounds.height + 6 <= window.innerHeight - 8
+        ? anchor.bottom + 6
+        : Math.max(8, anchor.top - bounds.height - 6)
+      const left = Math.max(8, Math.min(anchor.left, window.innerWidth - bounds.width - 8))
+      setPosition((prev) => (prev && prev.top === top && prev.left === left ? prev : { top, left }))
+    }
+    reposition()
+
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target as Node
+      if (!menuRef.current?.contains(target) && !triggerRef.current?.contains(target)) {
+        setOpen(false)
+      }
+    }
+    document.addEventListener('pointerdown', onPointerDown)
+    window.addEventListener('resize', reposition)
+    window.addEventListener('scroll', reposition, true)
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown)
+      window.removeEventListener('resize', reposition)
+      window.removeEventListener('scroll', reposition, true)
+    }
+  }, [open])
+
+  useEffect(() => {
+    if (!open || !position) return
+    const selected = menuRef.current?.querySelector<HTMLButtonElement>('button[aria-checked="true"]')
+    const initialItem = selected ?? menuRef.current?.querySelector<HTMLButtonElement>('button')
+    initialItem?.focus({ preventScroll: true })
+  }, [open, position])
+
+  const close = (restoreFocus = true) => {
+    setOpen(false)
+    setPosition(null)
+    if (restoreFocus) triggerRef.current?.focus({ preventScroll: true })
+  }
+
+  return <>
+    <button
+      ref={triggerRef}
+      id={id}
+      type="button"
+      className={`filter-chip filter-today-trigger ${activeOption ? 'active' : ''}`}
+      aria-haspopup="menu"
+      aria-expanded={open}
+      aria-controls={open ? `${id}-menu` : undefined}
+      onClick={() => setOpen((prev) => !prev)}
+      onKeyDown={(event) => {
+        if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+          event.preventDefault()
+          setOpen(true)
+        }
+      }}
+    >
+      <span>{activeOption ? `Today: ${activeOption.shortLabel}` : 'Today'}</span>
+      {activeOption && <span className="filter-chip-count tabular-nums">{counts[activeOption.value]}</span>}
+      <ChevronDownIcon size={12} className={`filter-caret ${open ? 'open' : ''}`} />
+    </button>
+    {open && createPortal(<div
+      ref={menuRef}
+      id={`${id}-menu`}
+      role="menu"
+      data-floating-popover
+      aria-labelledby={id}
+      className="action-menu filter-today-menu"
+      style={{ top: position?.top ?? 0, left: position?.left ?? 0, visibility: position ? 'visible' : 'hidden' }}
+      onKeyDown={(event) => {
+        const buttons = Array.from(menuRef.current?.querySelectorAll<HTMLButtonElement>('button') ?? [])
+        const index = buttons.indexOf(document.activeElement as HTMLButtonElement)
+        if (event.key === 'ArrowDown' || event.key === 'ArrowUp' || event.key === 'Home' || event.key === 'End') {
+          event.preventDefault()
+          const next = event.key === 'Home'
+            ? 0
+            : event.key === 'End'
+              ? buttons.length - 1
+              : (index + (event.key === 'ArrowDown' ? 1 : -1) + buttons.length) % buttons.length
+          buttons[next]?.focus()
+        } else if (event.key === 'Escape') {
+          event.preventDefault()
+          event.stopPropagation()
+          close(true)
+        } else if (event.key === 'Tab') {
+          close(false)
+        }
+      }}
+    >
+      {TODAY_FILTER_OPTIONS.map((option) => {
+        const selected = filter === option.value
+        return <button
+          key={option.value}
+          type="button"
+          role="menuitemradio"
+          aria-checked={selected}
+          className={`filter-today-item ${selected ? 'is-selected' : ''}`}
+          tabIndex={-1}
+          onClick={() => {
+            onSelect(selected ? 'all' : option.value)
+            close(true)
+          }}
+        >
+          <span className="filter-today-check" aria-hidden="true">{selected ? <CheckIcon size={12} strokeWidth={2.5} /> : null}</span>
+          <span className="filter-today-label">{option.label}</span>
+          <span className="filter-chip-count tabular-nums">{counts[option.value]}</span>
+        </button>
+      })}
+      {activeOption && <button
+        type="button"
+        role="menuitem"
+        className="menu-separator"
+        tabIndex={-1}
+        onClick={() => {
+          onSelect('all')
+          close(true)
+        }}
+      >
+        <span>Clear Today filter</span>
+      </button>}
+    </div>, document.body)}
+  </>
 }

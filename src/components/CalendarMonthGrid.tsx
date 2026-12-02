@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { memo, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { CSSProperties, KeyboardEvent, MouseEvent } from 'react'
 import { api } from '../api'
 import { STATUS_TEXT } from '../constants'
@@ -9,8 +9,9 @@ import {
   getMonthWeekCount,
 } from '../monthly-layout'
 import type { MonthCellMetrics } from '../monthly-layout'
-import type { CalendarDisplayMode } from '../preferences'
+import type { CalendarDisplayMode, MonthPresentation } from '../preferences'
 import { REMINDER_KEYS } from '../query-keys'
+import { countProjectsWithProgress } from '../range-summary'
 import { useAppSettingsContext } from '../SettingsContext'
 import type { DateFormat, ISODate, MonthCalendarDto, MonthDayDto, ProjectDailyItem, ReminderDailyItem } from '../types'
 import {
@@ -29,11 +30,21 @@ import {
   ReminderIcon,
   TrendingUpIcon,
 } from './icons'
+import { Tooltip } from './ui'
 import type { ActionRunner } from './ui'
+
+const ACTIVITY_LEVELS = [
+  { max: 0, label: '0' },
+  { max: 1, label: '1' },
+  { max: 3, label: '2–3' },
+  { max: 6, label: '4–6' },
+  { max: Infinity, label: '7+' },
+]
 
 export function CalendarMonthGrid({
   calendar,
   activeDayDate,
+  presentation,
   displayMode,
   pendingKey,
   onSelectDay,
@@ -42,6 +53,7 @@ export function CalendarMonthGrid({
 }: {
   calendar: MonthCalendarDto | undefined
   activeDayDate: ISODate | null
+  presentation: MonthPresentation
   displayMode: CalendarDisplayMode
   pendingKey: string | null
   onSelectDay: (date: ISODate, options?: { shiftKey?: boolean }) => void
@@ -108,6 +120,7 @@ export function CalendarMonthGrid({
           today={calendar.today}
           isSelected={activeDayDate === day.date}
           isLastRow={index >= (weekCount - 1) * 7}
+          presentation={presentation}
           displayMode={displayMode}
           dateFormat={settings.dateFormat}
           cellHeight={cellHeight}
@@ -118,7 +131,16 @@ export function CalendarMonthGrid({
           onAction={onAction}
         />)}
       </div>
-      <footer className="calendar-legend" aria-label="Calendar legend">
+      {presentation === 'activity' ? <footer className="calendar-legend" aria-label="Activity legend">
+        <div className="calendar-legend-items calendar-activity-legend">
+          <span>Projects progressed</span>
+          {ACTIVITY_LEVELS.map(({ label }, level) => <span className="calendar-legend-item" key={label}>
+            <span className="month-activity-swatch" data-activity-level={level} aria-hidden="true" />
+            {label}
+          </span>)}
+        </div>
+        <span>Shift+click two days for range summary</span>
+      </footer> : <footer className="calendar-legend" aria-label="Calendar legend">
         <div className="calendar-legend-items">
           <span className="calendar-legend-item reminder"><ReminderIcon size={11} strokeWidth={2} />Reminders</span>
           <span className="calendar-legend-item completed"><CheckIcon size={11} strokeWidth={2.4} />Completed Projects</span>
@@ -132,16 +154,17 @@ export function CalendarMonthGrid({
               ? 'Shift+click two days for range summary · Showing scheduled dates only'
               : 'Showing actual completions only · Switch to Planned/Both for active reminders'}
         </span>
-      </footer>
+      </footer>}
     </div>}
   </div>
 }
 
-function MonthDayCell({
+const MonthDayCell = memo(function MonthDayCell({
   day,
   today,
   isSelected,
   isLastRow,
+  presentation,
   displayMode,
   dateFormat,
   cellHeight,
@@ -155,6 +178,7 @@ function MonthDayCell({
   today: ISODate
   isSelected: boolean
   isLastRow: boolean
+  presentation: MonthPresentation
   displayMode: CalendarDisplayMode
   dateFormat: DateFormat
   cellHeight: number
@@ -170,11 +194,15 @@ function MonthDayCell({
   const dayNumber = Number(day.date.slice(-2))
   const dayLabel = dayNumber === 1 && !day.inCurrentMonth ? formatMonthDay(day.date, dateFormat) : String(dayNumber)
   const fullLabel = formatFullDate(day.date, dateFormat)
+  const isActivity = presentation === 'activity'
+  const activityCount = isActivity ? countProjectsWithProgress(day) : null
+  const activityLabel = activityCount === null ? '' : `${activityCount} ${activityCount === 1 ? 'project' : 'projects'} progressed`
+  const activityLevel = activityCount === null ? undefined : ACTIVITY_LEVELS.findIndex(({ max }) => activityCount <= max)
   const hasProjectStats = day.completedProjectCount > 0 || day.progressedProjectCount > 0
 
   const allItems = useMemo(
-    () => getMonthCellItems(day, displayMode),
-    [day, displayMode],
+    () => isActivity ? [] : getMonthCellItems(day, displayMode),
+    [day, displayMode, isActivity],
   )
 
   const visibility = useMemo(
@@ -225,6 +253,7 @@ function MonthDayCell({
   return <div
     role="gridcell"
     aria-selected={isSelected}
+    data-activity-level={activityLevel}
     className={`month-cell ${day.inCurrentMonth ? 'in-month' : 'outside-month'} ${isToday ? 'today' : ''} ${isSelected ? 'selected' : ''} ${isPast ? 'past' : ''} ${isWeekend ? 'weekend' : ''} ${isLastRow ? 'last-row' : ''}`}
     onClick={handleCellClick}
   >
@@ -239,7 +268,7 @@ function MonthDayCell({
           }}
           onKeyDown={handleCellKeyDown}
           title={`Open details for ${fullLabel} (Shift+click to summarize range)`}
-          aria-label={`Open details for ${fullLabel}${isToday ? ', today' : ''}`}
+          aria-label={`Open details for ${fullLabel}${isToday ? ', today' : ''}${activityLabel ? `, ${activityLabel}` : ''}`}
         >
           <time className="month-day-number" dateTime={day.date}>{dayLabel}</time>
         </button>
@@ -248,7 +277,7 @@ function MonthDayCell({
           title={`${reminderCount} ${reminderCount === 1 ? 'reminder' : 'reminders'}`}
         ><ReminderIcon size={9} strokeWidth={2.2} />{reminderCount}</span>}
       </div>
-      {hasProjectStats && <div className="month-project-stats">
+      {activityCount !== null ? <span className="month-activity-count" title={activityLabel} aria-hidden="true">{activityCount}</span> : hasProjectStats && <div className="month-project-stats">
         {day.completedProjectCount > 0 && <span
           className="month-stat completed"
           title={`${day.completedProjectCount} ${day.completedProjectCount === 1 ? 'project' : 'projects'} completed`}
@@ -282,21 +311,22 @@ function MonthDayCell({
           onOpenProjectDetail={onOpenProjectDetail}
         />
       })}
-      {visibility.showMoreRow && <button
-        type="button"
-        className="month-more-btn"
-        onClick={(event) => {
-          event.stopPropagation()
-          onSelectDay(day.date, { shiftKey: event.shiftKey })
-        }}
-        title={moreTooltip}
-        aria-label={`Show ${visibility.hiddenCount} more ${visibility.hiddenCount === 1 ? 'item' : 'items'} for ${fullLabel}`}
-      >
-        +{visibility.hiddenCount}
-      </button>}
+      {visibility.showMoreRow && <Tooltip content={moreTooltip}>
+        <button
+          type="button"
+          className="month-more-btn"
+          onClick={(event) => {
+            event.stopPropagation()
+            onSelectDay(day.date, { shiftKey: event.shiftKey })
+          }}
+          aria-label={`Show ${visibility.hiddenCount} more ${visibility.hiddenCount === 1 ? 'item' : 'items'} for ${fullLabel}`}
+        >
+          +{visibility.hiddenCount}
+        </button>
+      </Tooltip>}
     </div>}
   </div>
-}
+})
 
 function MonthCellReminderPreview({
   item,

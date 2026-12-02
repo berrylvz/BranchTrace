@@ -28,6 +28,7 @@ import type { ActionRunner } from '../components/ui'
 import type { AppUpdaterController } from '../hooks/useAppUpdater'
 import { ALL_QUERY_KEYS, CALENDAR_PREF_KEYS, PROJECT_KEYS, SETTINGS_KEYS, TRASH_KEYS } from '../query-keys'
 import type { SettingsContextValue } from '../SettingsContext'
+import { APP_SHORTCUTS } from '../shortcuts'
 import {
   formatTimeInTimeZone,
   formatTimeZoneDisplayLabel,
@@ -161,23 +162,6 @@ const completedArchiveOptions: readonly { value: string; label: string }[] = [
   { value: '0', label: 'Never' },
   { value: '30', label: '30 days' },
   { value: '90', label: '90 days' },
-]
-
-const shortcuts: { keys: string[]; label: string; singleKey?: boolean }[] = [
-  { keys: ['⌘/Ctrl+,'], label: 'Open Settings from any view' },
-  { keys: ['⌘/Ctrl+1–3'], label: 'Switch between Projects, Today, and Calendar views' },
-  { keys: ['1', '2', '3'], label: 'Single-key switch between Projects, Today, and Calendar', singleKey: true },
-  { keys: ['P'], label: 'Add projects to Daily Plan in Today view', singleKey: true },
-  { keys: ['M', 'S'], label: 'Switch between Month and Summary modes in Calendar', singleKey: true },
-  { keys: ['⌘/Ctrl+K', '⌘/Ctrl+F'], label: 'Search projects in the Projects tree' },
-  { keys: ['⌘/Ctrl+N'], label: 'Create a new project or add a reminder' },
-  { keys: ['N'], label: 'Single-key create project / reminder', singleKey: true },
-  { keys: ['↑', '↓', '←', '→', 'Home', 'End'], label: 'Navigate, expand, and collapse nodes in the Projects tree' },
-  { keys: ['←', '→', '[', ']'], label: 'Navigate previous / next day in Today or month / range in Calendar', singleKey: true },
-  { keys: ['T'], label: 'Jump to Today in Today view or This Month / latest range in Calendar', singleKey: true },
-  { keys: ['F2'], label: 'Inline rename the focused project or reminder' },
-  { keys: ['Right-click'], label: 'Open context menu on a project or reminder' },
-  { keys: ['Enter', 'Esc'], label: 'Confirm edits, open details, or close side panels & dialogs' },
 ]
 
 function triggerJsonDownload(snapshot: BackupSnapshotDto, today: ISODate) {
@@ -813,7 +797,7 @@ export function SettingsView({
               <p className="muted">Quick navigation and editing commands when no text field is focused.</p>
             </div>
             <div className="shortcut-list">
-              {shortcuts.map((item) => <div key={item.label} className={`shortcut-row ${item.singleKey && !settings.singleKeyShortcuts ? 'is-muted' : ''}`}>
+              {APP_SHORTCUTS.map((item) => <div key={item.label} className={`shortcut-row ${item.singleKey && !settings.singleKeyShortcuts ? 'is-muted' : ''}`}>
                 <span className="shortcut-label">
                   {item.label}
                   {item.singleKey && !settings.singleKeyShortcuts && <span className="shortcut-disabled-tag">Disabled</span>}

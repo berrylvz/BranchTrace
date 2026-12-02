@@ -26,7 +26,7 @@ body {
 }
 
 button, input, select { font: inherit; }
-button { cursor: pointer; color: inherit; user-select: none; }
+button { cursor: pointer; color: inherit; -webkit-user-select: none; user-select: none; }
 button:disabled { cursor: default; opacity: .5; }
 button, input, select { -webkit-tap-highlight-color: transparent; }
 

@@ -23,6 +23,7 @@
   position: sticky;
   top: 0;
   z-index: 20;
+  -webkit-user-select: none;
   user-select: none;
 }
 
@@ -42,11 +43,11 @@
   color: var(--color-primary-ink);
   background: var(--color-primary-fill, var(--color-primary));
   font-weight: 700;
-  font-size: 13px;
+  font-size: var(--font-size-md);
 }
 
 .brand-name {
-  font-size: 15px;
+  font-size: var(--font-size-lg);
   font-weight: 600;
   letter-spacing: -.01em;
   color: var(--color-text-primary);

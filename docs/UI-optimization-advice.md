@@ -1921,3 +1921,34 @@ Weekly：
 
 **BranchTrace — Make Progress Visible.**
 
+---
+
+# 20. v1.2+ 实施状态与后续 UI 精修
+
+截至 v1.2.0，本方案中绝大部分核心内容已经落地并演进为 **Projects / Today / Calendar (Month & Summary)** 三大核心视图，包括：Design Tokens、Light/Dark 主题与强调色、Comfortable/Compact 密度与字号缩放、Day/Project Detail Panel、Inactive 筛选、Activity Timeline 热力条、Planned/Actual/Both 日历视图以及自定义 1–30 天区间统计。
+
+在此基础上，post-v1.2 完成了一轮针对视觉降噪、跨主题一致性、交互细节与前端基础架构的精修：
+
+## 已完成项（post-v1.2）
+
+### 1. 基础样式、对比度与开发体验
+- **禁用态语义 Token**：新增 `--color-disabled-bg` / `--color-disabled-text` / `--color-disabled-border`，修复禁用主按钮因全局 `opacity: .5` 显得发灰破损的问题。
+- **深色模式对比度与硬编码清理**：新增 `--color-on-accent`，修复深色模式下逾期悬停按钮白色文字对比度不足；所有非主题预览的字号均迁移至 `--font-size-*`（新增 `--font-size-2xs`），确保 **Text Size** 设置作用于月历单元格及统计微标签。
+- **Vite 文件监听修复**：在 `vite.config.ts` 忽略 `.cargo/`、`.rustup/`、`.pnpm-store/`、`src-tauri/target/` 与 `demo/`，消除本地 `pnpm dev` 的 `ENOSPC` 崩溃。
+- **移除未使用的 Tailwind 依赖**：以 `src/index.css` 轻量浏览器重置替代未使用的 Tailwind / PostCSS / Autoprefixer，并为 WebKitGTK 显式补齐必要的 `-webkit-` 前缀。
+
+### 2. Projects 与 Today 信息密度优化
+- **紧凑图标化 Plan / Log 切换与只读对齐**：项目行右侧切换为 28px 图标优先样式，保留未记录行的外框提示，悬停/聚焦时在固定槽位内平滑展开文字标签且零布局抖动；已完结项目的只读状态与交互按钮保持一致的尺寸与圆角；`.project-meta-slot` 固定右对齐列宽使结束日期纵向对齐。
+- **分组筛选栏与计数**：将 9 个扁平筛选标签重组为「状态分段控件（All / Active / Completed / Canceled）· Today ▾ 下拉菜单 · Inactive 开关 · Archived 开关」，并为所有选项展示实时数量。
+- **快速新建交互与同名短 ID**：Projects 顶栏 `+ New Project` 按钮在输入框为空时点击直接聚焦输入框；树中同名同路径项目（如 `Release Checklist`）显示柔和等宽短 ID 标识。
+- **Today 页面降噪与平衡**：将「顺延昨日未完成计划」条幅内嵌至 Planned Projects 卡片顶部；Unplanned Progress 改为紧凑单行展示，支持悬停「Add to plan」操作且超过 5 项自动折叠；桌面端右侧 Reminders 栏支持 `position: sticky` 吸顶滚动，且面板内提醒操作按钮改为悬停/聚焦显示。
+
+### 3. Calendar 与自定义日期选择器
+- **月视图筛选与快速提醒弹层**：`Both / Planned / Actual` 仅在 Month 的 Event 模式显示；顶部内联表单收敛为 `+ Reminder` 按钮与锚定弹层（仍支持 `N` / `⌘/Ctrl+N` 快捷键直达）。
+- **主题化 `DateField` 组件**：统一替代 Calendar、Summary 区间选择器及编辑弹窗中的原生 `<input type="date">`，完整遵循全局 `dateFormat`、`weekStartDay`、Light/Dark 主题及键盘方向键导航。
+- **月历视觉区分与 Summary 图表精修**：强化非当月日期的弱化层级与周末列底色；Daily Project Activity 升级为按容器比例缩放的堆叠柱状图（Completed 位于 Progress 上方）、柱顶数值与 Tooltip；Completed Projects 改为 3 列网格并用图标标记替代重复的「Progressed same day」胶囊，Activity Breakdown 改为与项目树一致的分割线列表。
+
+### 4. 可访问性、快捷键与性能
+- **统一 `Tooltip` 组件**：以 Portal 定位、延迟悬停与键盘 `:focus-visible` 触发替代高频图标按钮和热力格的原生 `title`。
+- **快捷键发现性**：抽取共享快捷键定义 `src/shortcuts.ts`，新增全局 `?` 快捷键浮层并在导航标签 Tooltip 中展示 `kbd` 提示。
+- **按需加载与渲染优化**：对 `SettingsView`、`TrashView`、`ProgressCalendarModal`、`ShortcutsModal` 实施 `React.lazy` 代码分割；为 `ProjectRow` 与月历 `MonthDayCell` 添加 `React.memo` 并稳定周活动缓存引用，减少无关输入时的整树重渲染。

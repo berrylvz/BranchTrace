@@ -1,6 +1,7 @@
 import type {
   DailyRangeDto,
   ISODate,
+  ProjectDailyItem,
   ProjectStatus,
   ReminderDailyItem,
 } from './types'
@@ -13,6 +14,17 @@ import {
 } from './ui-format.ts'
 
 export const MAX_RANGE_DAYS = 30
+
+export function countProjectsWithProgress(day: {
+  progressedProjects: readonly ProjectDailyItem[]
+  completedProjects: readonly ProjectDailyItem[]
+}): number {
+  const loggedIds = new Set(day.progressedProjects.map((item) => item.projectId))
+  for (const item of day.completedProjects) {
+    if (item.progressedSameDay) loggedIds.add(item.projectId)
+  }
+  return loggedIds.size
+}
 
 export type RangePresetId = 'this-week' | 'last-7' | 'last-14' | 'last-30'
 
@@ -232,9 +244,9 @@ export function computeRangeSummary(range: DailyRangeDto): RangeSummaryStats {
 
     if (!isFuture) {
       dayCompleted = day.completedProjects.length
+      dayProgress = countProjectsWithProgress(day)
       for (const item of day.completedProjects) {
         const progressedSameDay = Boolean(item.progressedSameDay)
-        if (progressedSameDay) dayProgress += 1
         completedProjects.push({
           projectId: item.projectId,
           title: item.title,
@@ -248,7 +260,6 @@ export function computeRangeSummary(range: DailyRangeDto): RangeSummaryStats {
         if (progressedSameDay) entry.progressDates.add(day.date)
       }
 
-      dayProgress += day.progressedProjects.length
       for (const item of day.progressedProjects) {
         const entry = upsertProject(item.projectId, item.title, item.parentPath, item.shortId, item.status)
         entry.progressDates.add(day.date)

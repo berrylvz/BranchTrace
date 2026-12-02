@@ -130,3 +130,18 @@ export function computeReorderedIds(
   if (next.every((id, index) => id === ids[index])) return null
   return next
 }
+
+export function computeGroupedReorderedIds(
+  ids: string[],
+  groupIds: readonly string[],
+  fromId: string,
+  targetId: string,
+  position: 'before' | 'after',
+): string[] | null {
+  const group = new Set(groupIds)
+  const reordered = computeReorderedIds(ids.filter((id) => group.has(id)), fromId, targetId, position)
+  if (!reordered) return null
+
+  let index = 0
+  return ids.map((id) => group.has(id) ? reordered[index++] : id)
+}

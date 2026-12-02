@@ -1,9 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { api } from '../api'
 import { MonthReminderRow } from '../components/DayDetailPanel'
 import {
   CheckIcon,
+  ChevronDownIcon,
+  ClockAlertIcon,
   CloseIcon,
   CornerUpRightIcon,
   GripIcon,
@@ -11,20 +13,18 @@ import {
   PlusIcon,
   TrendingUpIcon,
 } from '../components/icons'
-import { OverdueRemindersBanner } from '../components/OverdueRemindersBanner'
 import { PlanProjectsDialog } from '../components/PlanProjectsDialog'
-import { ProjectDailyRow } from '../components/ProjectDailyRow'
-import { Badge, DateNavigator, EmptyState, StatusIcon } from '../components/ui'
+import { Badge, DateNavigator, EmptyState, StatusIcon, Tooltip } from '../components/ui'
 import type { ActionRunner } from '../components/ui'
 import { STATUS_TEXT } from '../constants'
 import type { DropPosition } from '../constants'
 import { DAILY_PLAN_FOCUS_LIMIT, derivePlanItemState, summarizePlan } from '../daily-plan'
 import { useGlobalShortcut, usePeriodNavigationShortcuts } from '../hooks/useGlobalShortcut'
-import { computeReorderedIds } from '../project-tree'
+import { computeGroupedReorderedIds } from '../project-tree'
 import { PLAN_KEYS, PROJECT_KEYS, REMINDER_KEYS } from '../query-keys'
 import { formatProjectParentSummary } from '../range-summary'
 import { useAppSettingsContext } from '../SettingsContext'
-import type { DailyPlanDto, DailyPlanItemDto, ISODate, ProjectDto } from '../types'
+import type { DailyPlanDto, DailyPlanItemDto, ISODate, ProjectDailyItem, ProjectDto, ReminderDailyItem } from '../types'
 import { addDays, formatFullDate, formatWeekdayShort } from '../ui-format'
 
 export function TodayView({
@@ -52,6 +52,8 @@ export function TodayView({
 }) {
   const { settings } = useAppSettingsContext()
   const [pickerOpen, setPickerOpen] = useState(false)
+  const [unplannedExpanded, setUnplannedExpanded] = useState(false)
+  const unplannedListId = useId()
   const [newReminderTitle, setNewReminderTitle] = useState('')
   const [reminderError, setReminderError] = useState<string | null>(null)
   const [dragPlanId, setDragPlanId] = useState<string | null>(null)
@@ -74,6 +76,7 @@ export function TodayView({
 
   useEffect(() => {
     setReminderError(null)
+    setUnplannedExpanded(false)
     setDragPlanId(null)
     setDropPlanTarget(null)
     setDragReminderId(null)
@@ -116,20 +119,26 @@ export function TodayView({
 
   const dateSubtitle = `${formatWeekdayShort(date)}, ${formatFullDate(date, settings.dateFormat)}`
 
-  const plannedReminders = useMemo(
-    () => (plan?.reminders ?? []).filter((item) => item.displayType === 'planned'),
-    [plan?.reminders],
-  )
+  const planItems = plan?.items ?? []
+  const planSections = [
+    { label: 'Unlogged', items: planItems.filter((item) => !item.progressedOnDate) },
+    { label: 'Logged', items: planItems.filter((item) => item.progressedOnDate) },
+  ]
+  const reminders = plan?.reminders ?? []
+  const pendingReminders = reminders.filter((item) => item.reminder.status === 'active')
+  const finishedReminders = reminders.filter((item) => item.reminder.status !== 'active')
+  const overdueReminders = isToday ? (plan?.overdueReminders ?? []) : []
+  const reminderCount = reminders.length + overdueReminders.length
 
   const clearPlanDrag = useCallback(() => {
     setDragPlanId(null)
     setDropPlanTarget(null)
   }, [])
 
-  const reorderPlan = async (fromId: string, targetId: string, position: DropPosition) => {
+  const reorderPlan = async (groupIds: string[], fromId: string, targetId: string, position: DropPosition) => {
     if (!plan || !editable || pendingKey !== null) return
     const currentIds = plan.items.map((item) => item.project.projectId)
-    const nextIds = computeReorderedIds(currentIds, fromId, targetId, position)
+    const nextIds = computeGroupedReorderedIds(currentIds, groupIds, fromId, targetId, position)
     if (!nextIds) return
     await onAction(
       () => api.reorderDailyPlan(date, nextIds),
@@ -143,10 +152,10 @@ export function TodayView({
     setDropReminderTarget(null)
   }, [])
 
-  const reorderReminders = async (fromId: string, targetId: string, position: DropPosition) => {
+  const reorderReminders = async (groupIds: string[], fromId: string, targetId: string, position: DropPosition) => {
     if (pendingKey !== null) return
-    const currentIds = plannedReminders.map((item) => item.reminder.id)
-    const nextIds = computeReorderedIds(currentIds, fromId, targetId, position)
+    const currentIds = reminders.filter((item) => item.displayType === 'planned').map((item) => item.reminder.id)
+    const nextIds = computeGroupedReorderedIds(currentIds, groupIds, fromId, targetId, position)
     if (!nextIds) return
     await onAction(
       () => api.reorderReminders(date, nextIds),
@@ -192,6 +201,50 @@ export function TodayView({
 
   const carryOverBusy = pendingKey === 'plan:carry-over'
   const addingReminder = pendingKey === 'today:create-reminder'
+  const unplannedAll = plan?.unplannedProgressed ?? []
+
+  const renderReminder = (item: ReminderDailyItem, groupIds: string[]) => {
+    const id = item.reminder.id
+    const canDrag = groupIds.length > 1 && item.displayType === 'planned'
+    return <MonthReminderRow
+      key={`${item.displayType}-${id}`}
+      item={item}
+      today={effectiveToday}
+      overdue={item.displayType === 'overdue'}
+      inPanel
+      showDeleteButton
+      pendingKey={pendingKey}
+      dragId={canDrag && dragReminderId && groupIds.includes(dragReminderId) ? dragReminderId : null}
+      dropPosition={dropReminderTarget?.id === id ? dropReminderTarget.position : null}
+      onJumpToDate={onDateChange}
+      onDragStart={canDrag ? setDragReminderId : undefined}
+      onDragEnd={canDrag ? clearReminderDrag : undefined}
+      onDragHover={(targetId, position) => setDropReminderTarget((prev) => (
+        prev?.id === targetId && prev.position === position ? prev : { id: targetId, position }
+      ))}
+      onDragLeave={(targetId) => setDropReminderTarget((prev) => (prev?.id === targetId ? null : prev))}
+      onReorder={canDrag ? (fromId, targetId, position) => reorderReminders(groupIds, fromId, targetId, position) : undefined}
+      onAction={onAction}
+    />
+  }
+
+  const addUnplannedToPlan = (item: ProjectDailyItem) => {
+    void onAction(
+      () => api.addProjectsToPlan(date, [item.projectId]),
+      () => ({
+        message: `Added "${item.title}" to plan`,
+        action: {
+          label: 'Undo',
+          onClick: () => void onAction(
+            () => api.removeProjectFromPlan(date, item.projectId),
+            'Removed from plan',
+            { key: 'undo', invalidate: PLAN_KEYS },
+          ),
+        },
+      }),
+      { key: `plan:${item.projectId}:add-unplanned`, invalidate: PLAN_KEYS },
+    )
+  }
 
   return <section className="view-stack today-view" aria-label="Daily Plan">
     <div className="page-toolbar">
@@ -214,55 +267,29 @@ export function TodayView({
       </div>
 
       <div className="page-toolbar-actions">
-        {summary.planned > 0 && <div
-          className={`today-achievement-pill ${summary.achieved === summary.planned ? 'is-complete' : ''}`}
-          title={`${summary.achieved} of ${summary.planned} planned projects progressed on ${date}`}
-        >
-          <span className="today-achievement-bar" aria-hidden="true">
-            <span className="today-achievement-fill" style={{ width: `${summary.rate ?? 0}%` }} />
-          </span>
-          <span className="tabular-nums">
-            <strong>{summary.achieved} / {summary.planned}</strong> achieved
-          </span>
-        </div>}
-        {editable && <button
-          type="button"
-          className="primary-button"
-          disabled={loading}
-          onClick={() => setPickerOpen(true)}
-          title="Choose active projects for this day (P)"
-        >
-          <PlusIcon size={14} />
-          <span>Add Projects</span>
-        </button>}
+        {summary.planned > 0 && <Tooltip content={`${summary.achieved} of ${summary.planned} planned projects logged progress on ${date}`}>
+          <div className="today-log-pill">
+            <span className="today-log-bar" aria-hidden="true">
+              <span className="today-log-fill" style={{ width: `${summary.rate ?? 0}%` }} />
+            </span>
+            <span className="tabular-nums">
+              <strong>{summary.achieved}/{summary.planned}</strong> logged
+            </span>
+          </div>
+        </Tooltip>}
+        {editable && <Tooltip content="Choose active projects for this day" shortcut="P" disabled={loading}>
+          <button
+            type="button"
+            className="primary-button"
+            disabled={loading}
+            onClick={() => setPickerOpen(true)}
+          >
+            <PlusIcon size={14} />
+            <span>Add Projects</span>
+          </button>
+        </Tooltip>}
       </div>
     </div>
-
-    {isToday && plan && plan.carryOverCandidateCount > 0 && <div className="today-carryover-banner card" role="region" aria-label="Unfinished projects from yesterday">
-      <div className="today-carryover-copy">
-        <CornerUpRightIcon size={15} />
-        <span>
-          <strong>{plan.carryOverCandidateCount}</strong> planned {plan.carryOverCandidateCount === 1 ? 'project' : 'projects'} from yesterday had no progress logged.
-        </span>
-      </div>
-      <button
-        type="button"
-        className="secondary-button btn-sm"
-        disabled={carryOverBusy || pendingKey !== null}
-        onClick={handleCarryOver}
-      >
-        <CornerUpRightIcon size={13} />
-        <span>{carryOverBusy ? 'Carrying over…' : 'Carry Over to Today'}</span>
-      </button>
-    </div>}
-
-    {isToday && plan && plan.overdueReminders.length > 0 && <OverdueRemindersBanner
-      overdueReminders={plan.overdueReminders}
-      today={effectiveToday}
-      pendingKey={pendingKey}
-      onSelectDate={onDateChange}
-      onAction={onAction}
-    />}
 
     <div className="today-grid">
       <div className="today-primary-col">
@@ -278,6 +305,24 @@ export function TodayView({
             </span>}
           </header>
 
+          {isToday && plan && plan.carryOverCandidateCount > 0 && <div className="today-carryover-inline" role="region" aria-label="Unfinished projects from yesterday">
+            <div className="today-carryover-copy">
+              <CornerUpRightIcon size={14} />
+              <span>
+                <strong>{plan.carryOverCandidateCount}</strong> unfinished {plan.carryOverCandidateCount === 1 ? 'project' : 'projects'} from yesterday
+              </span>
+            </div>
+            <button
+              type="button"
+              className="secondary-button btn-sm"
+              disabled={carryOverBusy || pendingKey !== null}
+              onClick={handleCarryOver}
+            >
+              <CornerUpRightIcon size={12} />
+              <span>{carryOverBusy ? 'Carrying over…' : 'Carry Over to Today'}</span>
+            </button>
+          </div>}
+
           {loading && !plan ? <div className="loading-state">Loading daily plan…</div> : !plan || plan.items.length === 0 ? <EmptyState
             title={editable ? 'No projects planned yet.' : 'No projects were planned for this day.'}
             description={editable
@@ -286,43 +331,87 @@ export function TodayView({
             action={editable ? <button type="button" className="primary-button btn-sm" onClick={() => setPickerOpen(true)}>
               <PlusIcon size={13} /><span>Add Projects</span>
             </button> : undefined}
-          /> : <div className="today-plan-list">
-            {plan.items.map((item) => <PlanItemRow
-              key={item.project.projectId}
-              item={item}
-              date={date}
-              today={effectiveToday}
-              editable={editable}
-              canReorder={editable && plan.items.length > 1}
-              pendingKey={pendingKey}
-              dragId={dragPlanId}
-              dropPosition={dropPlanTarget?.id === item.project.projectId ? dropPlanTarget.position : null}
-              onOpenProjectDetail={onOpenProjectDetail}
-              onDragStart={setDragPlanId}
-              onDragEnd={clearPlanDrag}
-              onDragHover={(id, pos) => setDropPlanTarget((prev) => (prev?.id === id && prev.position === pos ? prev : { id, position: pos }))}
-              onDragLeave={(id) => setDropPlanTarget((prev) => (prev?.id === id ? null : prev))}
-              onReorder={reorderPlan}
-              onAction={onAction}
-            />)}
+          /> : <div className="today-plan-sections">
+            {planSections.filter(({ items }) => items.length > 0).map(({ label, items }) => {
+              const groupIds = items.map((item) => item.project.projectId)
+              const groupDragId = dragPlanId && groupIds.includes(dragPlanId) ? dragPlanId : null
+              return <section key={label} aria-label={`${label} planned projects`} className={`today-plan-list ${label === 'Logged' ? 'is-logged' : ''}`}>
+                <h3 className="today-section-title">{label}</h3>
+                {items.map((item) => <PlanItemRow
+                  key={item.project.projectId}
+                  item={item}
+                  date={date}
+                  today={effectiveToday}
+                  editable={editable}
+                  canReorder={editable && groupIds.length > 1}
+                  pendingKey={pendingKey}
+                  dragId={groupDragId}
+                  dropPosition={dropPlanTarget?.id === item.project.projectId ? dropPlanTarget.position : null}
+                  onOpenProjectDetail={onOpenProjectDetail}
+                  onDragStart={setDragPlanId}
+                  onDragEnd={clearPlanDrag}
+                  onDragHover={(id, pos) => setDropPlanTarget((prev) => (prev?.id === id && prev.position === pos ? prev : { id, position: pos }))}
+                  onDragLeave={(id) => setDropPlanTarget((prev) => (prev?.id === id ? null : prev))}
+                  onReorder={(fromId, targetId, position) => reorderPlan(groupIds, fromId, targetId, position)}
+                  onAction={onAction}
+                />)}
+              </section>
+            })}
           </div>}
         </section>
 
-        {plan && plan.unplannedProgressed.length > 0 && <section className="today-card card" aria-label="Unplanned progress">
+        {unplannedAll.length > 0 && <section className="today-card card" aria-label="Unplanned progress">
           <header className="today-card-header">
             <div className="today-card-title">
               <TrendingUpIcon size={15} />
               <h2>Unplanned Progress</h2>
-              <span className="count-label">{plan.unplannedProgressed.length}</span>
+              <span className="count-label">{unplannedAll.length}</span>
             </div>
-            <span className="today-card-caption">Progressed outside the plan</span>
+            <button
+              type="button"
+              className="text-button today-unplanned-toggle"
+              aria-label={unplannedExpanded ? 'Hide unplanned progress' : 'Show unplanned progress'}
+              aria-expanded={unplannedExpanded}
+              aria-controls={unplannedListId}
+              onClick={() => setUnplannedExpanded((prev) => !prev)}
+            >
+              {unplannedExpanded ? 'Hide' : 'Show'}
+              <ChevronDownIcon size={13} />
+            </button>
           </header>
-          <div className="today-unplanned-list">
-            {plan.unplannedProgressed.map((item) => <ProjectDailyRow
-              key={item.projectId}
-              item={item}
-              onOpenProjectDetail={onOpenProjectDetail}
-            />)}
+          <div id={unplannedListId} className="today-unplanned-list" hidden={!unplannedExpanded}>
+            {unplannedExpanded && unplannedAll.map((item) => {
+              const parentSummary = formatProjectParentSummary(item.parentPath)
+              const meta = [parentSummary, item.shortId].filter(Boolean).join(' · ')
+              const fullPath = [...item.parentPath, item.title].join(' / ')
+              const addPending = pendingKey === `plan:${item.projectId}:add-unplanned`
+              const canAddToPlan = editable && item.status === 'active'
+              return <div key={item.projectId} className={`unplanned-row ${addPending ? 'is-pending' : ''}`}>
+                <button
+                  type="button"
+                  className="unplanned-row-main"
+                  onClick={() => onOpenProjectDetail(item.projectId)}
+                  title={fullPath}
+                >
+                  <span className="unplanned-row-icon" aria-hidden="true">
+                    <TrendingUpIcon size={13} strokeWidth={2} />
+                  </span>
+                  <span className="unplanned-row-title">{item.title}</span>
+                  {meta && <span className="unplanned-row-meta">{meta}</span>}
+                </button>
+                {canAddToPlan && <Tooltip content="Add to this day's plan" disabled={addPending || pendingKey !== null}>
+                  <button
+                    type="button"
+                    className="ghost-button btn-sm unplanned-add-btn"
+                    disabled={addPending || pendingKey !== null}
+                    onClick={() => addUnplannedToPlan(item)}
+                  >
+                    <PlusIcon size={12} />
+                    <span>{addPending ? 'Adding…' : 'Add to plan'}</span>
+                  </button>
+                </Tooltip>}
+              </div>
+            })}
           </div>
         </section>}
       </div>
@@ -332,7 +421,7 @@ export function TodayView({
           <header className="today-card-header">
             <div className="today-card-title">
               <h2>Reminders</h2>
-              <span className="count-label">{plan?.reminders.length ?? 0}</span>
+              <span className="count-label">{reminderCount}</span>
             </div>
           </header>
 
@@ -356,30 +445,23 @@ export function TodayView({
             {reminderError && <p className="inline-error" role="alert">{reminderError}</p>}
           </form>}
 
-          {loading && !plan ? <div className="loading-state">Loading reminders…</div> : !plan || plan.reminders.length === 0 ? <EmptyState
+          {loading && !plan ? <div className="loading-state">Loading reminders…</div> : reminderCount === 0 ? <EmptyState
             title="No reminders for this day."
             description={editable ? 'Add standalone tasks or time-specific errands above.' : undefined}
           /> : <div className="today-reminder-list">
-            {plan.reminders.map((item) => {
-              const isPlanned = item.displayType === 'planned'
-              const canDrag = isPlanned && plannedReminders.length > 1
-              return <MonthReminderRow
-                key={`${item.displayType}-${item.reminder.id}`}
-                item={item}
-                today={effectiveToday}
-                inPanel
-                showDeleteButton
-                pendingKey={pendingKey}
-                dragId={canDrag ? dragReminderId : null}
-                dropPosition={canDrag && dropReminderTarget?.id === item.reminder.id ? dropReminderTarget.position : null}
-                onJumpToDate={onDateChange}
-                onDragStart={canDrag ? setDragReminderId : undefined}
-                onDragEnd={canDrag ? clearReminderDrag : undefined}
-                onDragHover={canDrag ? (id, pos) => setDropReminderTarget((prev) => (prev?.id === id && prev.position === pos ? prev : { id, position: pos })) : undefined}
-                onDragLeave={canDrag ? (id) => setDropReminderTarget((prev) => (prev?.id === id ? null : prev)) : undefined}
-                onReorder={canDrag ? reorderReminders : undefined}
-                onAction={onAction}
-              />
+            {[
+              { label: 'Pending', items: pendingReminders, overdue: overdueReminders },
+              { label: 'Completed and canceled', items: finishedReminders, overdue: [] },
+            ].filter(({ items, overdue }) => items.length > 0 || overdue.length > 0).map(({ label, items, overdue }) => {
+              const groupIds = items.filter((item) => item.displayType === 'planned').map((item) => item.reminder.id)
+              return <section key={label} aria-label={`${label} reminders`} className="today-reminder-section">
+                <h3 className="today-section-title">{label}</h3>
+                {overdue.length > 0 && <section className="today-overdue-reminders" aria-label="Overdue reminders">
+                  <h4 className="today-overdue-title"><ClockAlertIcon size={13} />Overdue</h4>
+                  {overdue.map((item) => renderReminder(item, []))}
+                </section>}
+                {items.map((item) => renderReminder(item, groupIds))}
+              </section>
             })}
           </div>}
         </section>
@@ -554,19 +636,20 @@ function PlanItemRow({
         {item.progressedOnDate
           ? <><CheckIcon size={12} strokeWidth={2.4} /><span>Logged</span></>
           : <><PlusIcon size={12} strokeWidth={2.2} /><span>Log</span></>}
-      </button> : state === 'achieved' ? <Badge tone="completed">Achieved</Badge>
+      </button> : state === 'achieved' ? <Badge tone="progress">Logged</Badge>
         : state === 'missed' ? <Badge tone="danger">Missed</Badge>
           : state === 'closed' ? <Badge tone={project.status === 'completed' ? 'completed' : 'canceled'}>{STATUS_TEXT[project.status]}</Badge>
             : <Badge tone="neutral">Planned</Badge>}
 
-      {editable && <button
-        type="button"
-        className="icon-button plan-remove-btn"
-        disabled={rowBusy}
-        aria-label={`Remove ${project.title} from plan`}
-        title="Remove from plan"
-        onClick={removeFromPlan}
-      ><CloseIcon size={13} /></button>}
+      {editable && <Tooltip content="Remove from plan" disabled={rowBusy}>
+        <button
+          type="button"
+          className="icon-button plan-remove-btn"
+          disabled={rowBusy}
+          aria-label={`Remove ${project.title} from plan`}
+          onClick={removeFromPlan}
+        ><CloseIcon size={13} /></button>
+      </Tooltip>}
     </div>
   </div>
 }

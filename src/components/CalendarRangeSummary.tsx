@@ -15,6 +15,7 @@ import {
   formatMonthDay,
   formatWeekdayShort,
 } from '../ui-format'
+import { DateField } from './DateField'
 import { MonthReminderRow } from './DayDetailPanel'
 import {
   BranchNodeIcon,
@@ -26,7 +27,7 @@ import {
   TrendingUpIcon,
 } from './icons'
 import { ProjectDailyRow } from './ProjectDailyRow'
-import { Badge, EmptyState, SegmentedControl, StatusIcon } from './ui'
+import { Badge, EmptyState, SegmentedControl, StatusIcon, Tooltip } from './ui'
 import type { ActionRunner } from './ui'
 
 const PRESETS: readonly { id: RangePresetId; label: string }[] = [
@@ -146,31 +147,31 @@ export function CalendarRangeSummary({
   return <div className="calendar-range-scroll">
     <section className="calendar-range-bar card" aria-label="Date range controls">
       <div className="range-picker-group">
-        <label className="range-date-field">
+        <div className="range-date-field">
           <span>From</span>
-          <input
-            type="date"
-            className="create-input range-date-input"
+          <DateField
+            className="range-date-input"
             value={startDate}
-            aria-label="Range start date"
-            onChange={(event) => {
-              if (event.target.value) onRangeChange(event.target.value, endDate, 'start')
+            today={today}
+            ariaLabel="Range start date"
+            onChange={(next) => {
+              if (next) onRangeChange(next, endDate, 'start')
             }}
           />
-        </label>
+        </div>
         <span className="range-picker-sep" aria-hidden="true">–</span>
-        <label className="range-date-field">
+        <div className="range-date-field">
           <span>To</span>
-          <input
-            type="date"
-            className="create-input range-date-input"
+          <DateField
+            className="range-date-input"
             value={endDate}
-            aria-label="Range end date"
-            onChange={(event) => {
-              if (event.target.value) onRangeChange(startDate, event.target.value, 'end')
+            today={today}
+            ariaLabel="Range end date"
+            onChange={(next) => {
+              if (next) onRangeChange(startDate, next, 'end')
             }}
           />
-        </label>
+        </div>
         <Badge tone={dayCount >= MAX_RANGE_DAYS ? 'primary' : 'neutral'}>
           {dayCount} {dayCount === 1 ? 'day' : 'days'}{dayCount >= MAX_RANGE_DAYS ? ' (max)' : ''}
         </Badge>
@@ -313,8 +314,8 @@ function RangeOverviewCard({
       </div>
       <div className={`range-chart ${spanClass}`} role="group" aria-label="Daily project activity distribution">
         {stats.dailyActivity.map((day, index) => {
-          const completedPct = day.completedCount > 0 ? Math.max(14, Math.round((day.completedCount / maxDaily) * 100)) : 0
-          const progressPct = day.progressCount > 0 ? Math.max(14, Math.round((day.progressCount / maxDaily) * 100)) : 0
+          const total = day.totalProjectCount
+          const totalHeightPct = total > 0 ? Math.max(12, Math.round((total / maxDaily) * 100)) : 0
           const isSelected = activeDayDate === day.date
           const showLabel = tickStep === 1
             || index === 0
@@ -325,27 +326,40 @@ function RangeOverviewCard({
           const labelText = totalDays <= 10
             ? `${day.weekday} ${day.dayNumber}`
             : String(day.dayNumber)
+          const dayShortHeading = `${day.weekday} ${day.dayNumber}`
+          const activityParts = [
+            day.progressCount > 0 ? `${day.progressCount} progress` : null,
+            day.completedCount > 0 ? `${day.completedCount} completed` : null,
+            day.remindersDoneCount > 0 ? `${day.remindersDoneCount} ${day.remindersDoneCount === 1 ? 'reminder' : 'reminders'} done` : null,
+          ].filter(Boolean)
           const tooltip = day.isFuture
-            ? `${formatFullDate(day.date, dateFormat)} · Upcoming`
-            : `${formatFullDate(day.date, dateFormat)} · ${day.completedCount} completed, ${day.progressCount} progress ${day.progressCount === 1 ? 'log' : 'logs'}${day.remindersDoneCount > 0 ? `, ${day.remindersDoneCount} reminders done` : ''}`
+            ? `${dayShortHeading} (${formatFullDate(day.date, dateFormat)}) · Upcoming`
+            : activityParts.length > 0
+              ? `${dayShortHeading} · ${activityParts.join(' · ')}`
+              : `${dayShortHeading} · No activity`
 
-          return <button
-            key={day.date}
-            type="button"
-            className={`range-chart-col ${day.isToday ? 'is-today' : ''} ${day.isFuture ? 'is-future' : ''} ${day.isWeekend ? 'is-weekend' : ''} ${isSelected ? 'is-selected' : ''}`}
-            title={tooltip}
-            aria-label={tooltip}
-            aria-pressed={isSelected}
-            onClick={() => onSelectDay(day.date)}
-          >
-            <span className="range-chart-track" aria-hidden="true">
-              {day.completedCount > 0 && <span className="daily-chart-bar completed" style={{ height: `${completedPct}%` }} />}
-              {day.progressCount > 0 && <span className="daily-chart-bar progress" style={{ height: `${progressPct}%` }} />}
-            </span>
-            <span className={`range-chart-label ${showLabel ? '' : 'is-hidden'}`} aria-hidden={!showLabel}>
-              {showLabel ? labelText : ''}
-            </span>
-          </button>
+          return <Tooltip key={day.date} content={tooltip} delayMs={120}>
+            <button
+              type="button"
+              className={`range-chart-col ${day.isToday ? 'is-today' : ''} ${day.isFuture ? 'is-future' : ''} ${day.isWeekend ? 'is-weekend' : ''} ${isSelected ? 'is-selected' : ''} ${total > 0 ? 'has-activity' : ''}`}
+              aria-label={`${formatFullDate(day.date, dateFormat)} — ${activityParts.length > 0 ? activityParts.join(', ') : (day.isFuture ? 'Upcoming' : 'No activity')}`}
+              aria-pressed={isSelected}
+              onClick={() => onSelectDay(day.date)}
+            >
+              <span className={`range-chart-value tabular-nums ${total === 0 ? 'is-empty' : ''}`} aria-hidden="true">
+                {total > 0 ? total : ''}
+              </span>
+              <span className="range-chart-track" aria-hidden="true">
+                {total > 0 && <span className="daily-chart-stack" style={{ height: `${totalHeightPct}%` }}>
+                  {day.completedCount > 0 && <span className="daily-chart-bar completed" style={{ flexGrow: day.completedCount }} />}
+                  {day.progressCount > 0 && <span className="daily-chart-bar progress" style={{ flexGrow: day.progressCount }} />}
+                </span>}
+              </span>
+              <span className={`range-chart-label ${showLabel ? '' : 'is-hidden'}`} aria-hidden={!showLabel}>
+                {showLabel ? labelText : ''}
+              </span>
+            </button>
+          </Tooltip>
         })}
       </div>
     </div>
@@ -667,13 +681,14 @@ function RangeTimelineDayCard({
           {!hasAny && <span className="muted">No activity</span>}
         </div>
       </button>
-      <button
-        type="button"
-        className="icon-button timeline-day-panel-btn"
-        onClick={() => onSelectDay(day.date)}
-        aria-label={`Open day panel for ${formatFullDate(day.date, dateFormat)}`}
-        title="Open day panel (add or reorder reminders)"
-      ><CalendarIcon size={13} /></button>
+      <Tooltip content="Open day panel (add or reorder reminders)">
+        <button
+          type="button"
+          className="icon-button timeline-day-panel-btn"
+          onClick={() => onSelectDay(day.date)}
+          aria-label={`Open day panel for ${formatFullDate(day.date, dateFormat)}`}
+        ><CalendarIcon size={13} /></button>
+      </Tooltip>
     </div>
 
     {!collapsed && <div className="timeline-day-body">

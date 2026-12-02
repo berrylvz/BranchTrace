@@ -43,6 +43,7 @@ export type {
 }
 
 export type LastVisitedView = 'project' | 'today' | 'calendar-month' | 'calendar-range'
+export type MonthPresentation = 'event' | 'activity'
 
 export interface BootVisualPreferences {
   themeMode: ThemeMode
@@ -89,6 +90,7 @@ const LEGACY_KEYS = {
 const CACHE_KEYS = {
   bootVisual: 'branchtrace:boot:visual-prefs',
   lastView: 'branchtrace:ui:last-view',
+  monthPresentation: 'branchtrace:ui:month-presentation',
 } as const
 
 const THEME_MODES: readonly ThemeMode[] = ['light', 'dark', 'system']
@@ -212,6 +214,14 @@ export function loadLastVisitedView(): LastVisitedView {
 
 export function saveLastVisitedView(view: LastVisitedView): void {
   safeSet(CACHE_KEYS.lastView, view)
+}
+
+export function loadMonthPresentation(): MonthPresentation {
+  return safeGet(CACHE_KEYS.monthPresentation) === 'activity' ? 'activity' : 'event'
+}
+
+export function saveMonthPresentation(presentation: MonthPresentation): void {
+  safeSet(CACHE_KEYS.monthPresentation, presentation)
 }
 
 export function readLegacyLocalPreferences(): AppSettingsPatch | null {

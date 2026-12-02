@@ -30,7 +30,7 @@ import {
   TrendingUpIcon,
 } from './icons'
 import { ProjectDailyRow } from './ProjectDailyRow'
-import { ActionMenu, Badge, ConfirmDialog, FormDialog, isEditableElement, SidePanel } from './ui'
+import { ActionMenu, Badge, ConfirmDialog, FormDialog, isEditableElement, SidePanel, Tooltip } from './ui'
 import type { ActionRunner } from './ui'
 
 type ReminderDialog = 'schedule' | 'completedDate' | 'trash'
@@ -294,14 +294,15 @@ export function MonthReminderRow({
       </div>
 
       {!editingTitle && <div className="month-reminder-actions">
-        {showDeleteButton && <button
-          type="button"
-          className="icon-button reminder-delete-btn"
-          disabled={rowBusy}
-          aria-label={`Delete reminder ${reminder.title}`}
-          title="Move to Trash"
-          onClick={() => setDialog('trash')}
-        ><TrashIcon size={13} /></button>}
+        {showDeleteButton && <Tooltip content="Move to Trash" disabled={rowBusy}>
+          <button
+            type="button"
+            className="icon-button reminder-delete-btn"
+            disabled={rowBusy}
+            aria-label={`Delete reminder ${reminder.title}`}
+            onClick={() => setDialog('trash')}
+          ><TrashIcon size={13} /></button>
+        </Tooltip>}
         <ActionMenu label={`More actions for ${reminder.title}`} items={menuItems} disabled={rowBusy} contextAnchor={contextAnchor} onContextClose={closeContext} />
       </div>}
     </div>
@@ -435,21 +436,27 @@ export function DayDetailPanel({
     title={`${formatWeekdayShort(date)}, ${formatFullDate(date, dateFormat)}`}
     badge={isToday ? <Badge tone="primary">Today</Badge> : undefined}
     headerActions={<>
-      <button type="button" className="icon-button" onClick={() => onStepDay(-1)} aria-label="Previous day" title="Previous day"><ArrowLeftIcon size={14} /></button>
-      <button type="button" className="icon-button" onClick={() => onStepDay(1)} aria-label="Next day" title="Next day"><ArrowRightIcon size={14} /></button>
-      {contextMode === 'month' ? <button
-        type="button"
-        className="icon-button"
-        onClick={() => onSummarizeWeek(date)}
-        aria-label="Summarize the week containing this day"
-        title="Summarize this week"
-      ><CalendarRangeIcon size={14} /></button> : <button
-        type="button"
-        className="icon-button"
-        onClick={() => onShowInMonth(date)}
-        aria-label="Show this day in Month calendar"
-        title="Show in Month calendar"
-      ><CalendarDaysIcon size={14} /></button>}
+      <Tooltip content="Previous day" side="bottom">
+        <button type="button" className="icon-button" onClick={() => onStepDay(-1)} aria-label="Previous day"><ArrowLeftIcon size={14} /></button>
+      </Tooltip>
+      <Tooltip content="Next day" side="bottom">
+        <button type="button" className="icon-button" onClick={() => onStepDay(1)} aria-label="Next day"><ArrowRightIcon size={14} /></button>
+      </Tooltip>
+      {contextMode === 'month' ? <Tooltip content="Summarize this week" side="bottom">
+        <button
+          type="button"
+          className="icon-button"
+          onClick={() => onSummarizeWeek(date)}
+          aria-label="Summarize the week containing this day"
+        ><CalendarRangeIcon size={14} /></button>
+      </Tooltip> : <Tooltip content="Show in Month calendar" side="bottom">
+        <button
+          type="button"
+          className="icon-button"
+          onClick={() => onShowInMonth(date)}
+          aria-label="Show this day in Month calendar"
+        ><CalendarDaysIcon size={14} /></button>
+      </Tooltip>}
     </>}
     onClose={onClose}
   >

@@ -3,6 +3,7 @@ import { buildActivityTimeline } from '../project-filters'
 import { useAppSettingsContext } from '../SettingsContext'
 import type { DateFormat, ISODate, ProjectDto } from '../types'
 import { formatFullDate } from '../ui-format'
+import { Tooltip } from './ui'
 
 export const ACTIVITY_TIMELINE_DAYS = 7
 
@@ -44,11 +45,15 @@ export function ActivityTimeline({
   if (variant === 'panel') {
     return <div className="detail-timeline-card">
       <div className="detail-timeline-grid" role="img" aria-label={`Activity over the last ${windowDays} days: ${activeInWindow} active ${activeInWindow === 1 ? 'day' : 'days'}`}>
-        {days.map((cell) => <span
+        {days.map((cell) => <Tooltip
           key={cell.date}
-          className={`activity-cell ${cell.hasProgress ? 'has-progress' : ''} ${cell.isCompletedDay ? 'is-completed' : ''} ${cell.isToday ? 'is-today' : ''}`}
-          title={cellTooltip(cell.date, cell.hasProgress, cell.isCompletedDay, cell.isToday, settings.dateFormat)}
-        />)}
+          content={cellTooltip(cell.date, cell.hasProgress, cell.isCompletedDay, cell.isToday, settings.dateFormat)}
+          delayMs={140}
+        >
+          <span
+            className={`activity-cell ${cell.hasProgress ? 'has-progress' : ''} ${cell.isCompletedDay ? 'is-completed' : ''} ${cell.isToday ? 'is-today' : ''}`}
+          />
+        </Tooltip>)}
       </div>
       <div className="detail-timeline-caption">
         <span>Last {windowDays} days · {activeInWindow} active {activeInWindow === 1 ? 'day' : 'days'}</span>
@@ -57,25 +62,27 @@ export function ActivityTimeline({
     </div>
   }
 
-  return <button
-    type="button"
-    className="activity-timeline-btn"
-    disabled={disabled}
-    onClick={onOpenCalendar}
-    aria-label={project.progressCount > 0
-      ? `Activity timeline for ${project.title}: ${project.progressCount} total ${project.progressCount === 1 ? 'day' : 'days'} logged, ${activeInWindow} in last ${windowDays} days. Open progress calendar.`
-      : `No activity recorded yet for ${project.title}. Open progress calendar.`}
-    title={project.progressCount > 0
-      ? `${project.progressCount} total ${project.progressCount === 1 ? 'day' : 'days'} logged · ${activeInWindow} in last ${windowDays}d · Click to open calendar`
-      : 'No activity recorded yet · Click to open calendar'}
-  >
-    <span className={`activity-timeline-grid window-${windowDays}`} aria-hidden="true">
-      {days.map((cell) => <span
-        key={cell.date}
-        className={`activity-cell ${cell.hasProgress ? 'has-progress' : ''} ${cell.isCompletedDay ? 'is-completed' : ''} ${cell.isToday ? 'is-today' : ''}`}
-        title={cellTooltip(cell.date, cell.hasProgress, cell.isCompletedDay, cell.isToday, settings.dateFormat)}
-      />)}
-    </span>
-    <span className="activity-count-tag">{project.progressCount > 0 ? `${project.progressCount}d` : '—'}</span>
-  </button>
+  const inlineTooltip = project.progressCount > 0
+    ? `${project.progressCount} total ${project.progressCount === 1 ? 'day' : 'days'} logged · ${activeInWindow} in last ${windowDays}d · Click for calendar`
+    : 'No activity recorded yet · Click for calendar'
+
+  return <Tooltip content={inlineTooltip} disabled={disabled}>
+    <button
+      type="button"
+      className="activity-timeline-btn"
+      disabled={disabled}
+      onClick={onOpenCalendar}
+      aria-label={project.progressCount > 0
+        ? `Activity timeline for ${project.title}: ${project.progressCount} total ${project.progressCount === 1 ? 'day' : 'days'} logged, ${activeInWindow} in last ${windowDays} days. Open progress calendar.`
+        : `No activity recorded yet for ${project.title}. Open progress calendar.`}
+    >
+      <span className={`activity-timeline-grid window-${windowDays}`} aria-hidden="true">
+        {days.map((cell) => <span
+          key={cell.date}
+          className={`activity-cell ${cell.hasProgress ? 'has-progress' : ''} ${cell.isCompletedDay ? 'is-completed' : ''} ${cell.isToday ? 'is-today' : ''}`}
+        />)}
+      </span>
+      <span className="activity-count-tag">{project.progressCount > 0 ? `${project.progressCount}d` : '—'}</span>
+    </button>
+  </Tooltip>
 }

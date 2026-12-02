@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from './api'
@@ -6,16 +6,16 @@ import {
   BranchNodeIcon,
   CalendarDaysIcon,
   CloseIcon,
+  KeyboardIcon,
   ListChecksIcon,
   SettingsIcon,
   TrashIcon,
 } from './components/icons'
 import { ProjectDetailPanel } from './components/ProjectDetailPanel'
-import { AppErrorBoundary, errorMessage, LoadError } from './components/ui'
+import { AppErrorBoundary, errorMessage, LoadError, Tooltip } from './components/ui'
 import type { ActionRunner, NoticeConfig } from './components/ui'
 import { useAppUpdater } from './hooks/useAppUpdater'
 import { useGlobalShortcut } from './hooks/useGlobalShortcut'
-import { ProgressCalendarModal } from './modals/ProgressCalendarModal'
 import {
   clearLegacyLocalPreferences,
   DEFAULT_APP_SETTINGS,
@@ -41,9 +41,12 @@ import { formatFullDate, getWeekStart, todayIsoDate } from './ui-format'
 import { CalendarView } from './views/CalendarView'
 import type { CalendarMode } from './views/CalendarView'
 import { ProjectView } from './views/ProjectView'
-import { SettingsView } from './views/SettingsView'
 import { TodayView } from './views/TodayView'
-import { TrashView } from './views/TrashView'
+
+const SettingsView = lazy(() => import('./views/SettingsView').then((module) => ({ default: module.SettingsView })))
+const TrashView = lazy(() => import('./views/TrashView').then((module) => ({ default: module.TrashView })))
+const ProgressCalendarModal = lazy(() => import('./modals/ProgressCalendarModal').then((module) => ({ default: module.ProgressCalendarModal })))
+const ShortcutsModal = lazy(() => import('./components/ShortcutsModal').then((module) => ({ default: module.ShortcutsModal })))
 
 function isStartupError(error: unknown): error is ApiError {
   if (typeof error !== 'object' || error === null || !('code' in error)) return false
@@ -73,6 +76,7 @@ function AppShell() {
   const [trashKind, setTrashKind] = useState<'project' | 'reminder'>('project')
   const [selectedProjectId, setSelectedProjectId] = useState<string | null>(null)
   const [calendarProjectId, setCalendarProjectId] = useState<string | null>(null)
+  const [shortcutsOpen, setShortcutsOpen] = useState(false)
   const [notice, setNotice] = useState<NoticeConfig | null>(null)
   const [noticePaused, setNoticePaused] = useState(false)
   const [pendingKey, setPendingKey] = useState<string | null>(null)
@@ -328,6 +332,11 @@ function AppShell() {
     const lower = event.key.toLowerCase()
     const allowSingleKey = effectiveSettings.singleKeyShortcuts
 
+    if (!mod && !event.altKey && event.key === '?') {
+      event.preventDefault()
+      setShortcutsOpen(true)
+      return
+    }
     if (mod && !event.altKey && !event.shiftKey && event.key === ',') {
       event.preventDefault()
       userNavigatedRef.current = true
@@ -474,58 +483,77 @@ function AppShell() {
           <span className="brand-name">BranchTrace</span>
         </div>
         <nav className="main-nav" aria-label="Primary views">
-          <button
-            type="button"
-            data-focus-fallback
-            className={`nav-item ${view === 'project' ? 'active' : ''}`}
-            aria-current={view === 'project' ? 'page' : undefined}
-            onClick={() => { userNavigatedRef.current = true; setView('project') }}
-          >
-            <BranchNodeIcon size={15} /><span>Projects</span>
-          </button>
-          <button
-            type="button"
-            className={`nav-item ${view === 'today' ? 'active' : ''}`}
-            aria-current={view === 'today' ? 'page' : undefined}
-            onClick={openTodayView}
-          >
-            <ListChecksIcon size={15} /><span>Today</span>
-          </button>
-          <button
-            type="button"
-            className={`nav-item ${view === 'calendar' ? 'active' : ''}`}
-            aria-current={view === 'calendar' ? 'page' : undefined}
-            onClick={openCalendarView}
-          >
-            <CalendarDaysIcon size={15} /><span>Calendar</span>
-          </button>
+          <Tooltip content="Projects" shortcut={effectiveSettings.singleKeyShortcuts ? '1' : '⌘/Ctrl+1'} side="bottom">
+            <button
+              type="button"
+              data-focus-fallback
+              className={`nav-item ${view === 'project' ? 'active' : ''}`}
+              aria-current={view === 'project' ? 'page' : undefined}
+              onClick={() => { userNavigatedRef.current = true; setView('project') }}
+            >
+              <BranchNodeIcon size={15} /><span>Projects</span>
+            </button>
+          </Tooltip>
+          <Tooltip content="Today's Daily Plan" shortcut={effectiveSettings.singleKeyShortcuts ? '2' : '⌘/Ctrl+2'} side="bottom">
+            <button
+              type="button"
+              className={`nav-item ${view === 'today' ? 'active' : ''}`}
+              aria-current={view === 'today' ? 'page' : undefined}
+              onClick={openTodayView}
+            >
+              <ListChecksIcon size={15} /><span>Today</span>
+            </button>
+          </Tooltip>
+          <Tooltip content="Calendar & Summary" shortcut={effectiveSettings.singleKeyShortcuts ? '3' : '⌘/Ctrl+3'} side="bottom">
+            <button
+              type="button"
+              className={`nav-item ${view === 'calendar' ? 'active' : ''}`}
+              aria-current={view === 'calendar' ? 'page' : undefined}
+              onClick={openCalendarView}
+            >
+              <CalendarDaysIcon size={15} /><span>Calendar</span>
+            </button>
+          </Tooltip>
         </nav>
         <div className="top-actions">
-          <time className="today-text" dateTime={today} title={todayTitle}>
-            <span>{formatFullDate(today, effectiveSettings.dateFormat)}</span>
-            <span className="today-tz" aria-label={`Time zone ${effectiveTimeZoneLabel}`}>{effectiveTimeZoneOffset}</span>
-          </time>
+          <Tooltip content={todayTitle} side="bottom">
+            <time className="today-text" dateTime={today}>
+              <span>{formatFullDate(today, effectiveSettings.dateFormat)}</span>
+              <span className="today-tz" aria-label={`Time zone ${effectiveTimeZoneLabel}`}>{effectiveTimeZoneOffset}</span>
+            </time>
+          </Tooltip>
           <span className="top-divider" aria-hidden="true" />
           <div className="utility-nav" role="group" aria-label="Utilities">
-            <button
-              type="button"
-              className={`utility-button ${view === 'trash' ? 'active' : ''}`}
-              aria-label="Trash"
-              aria-current={view === 'trash' ? 'page' : undefined}
-              title="Trash"
-              onClick={() => { userNavigatedRef.current = true; setView('trash') }}
-            ><TrashIcon size={16} /></button>
-            <button
-              type="button"
-              className={`utility-button ${view === 'settings' ? 'active' : ''}`}
-              aria-label={updater.hasUpdateAvailable ? 'Settings (update available)' : 'Settings'}
-              aria-current={view === 'settings' ? 'page' : undefined}
-              title={updater.hasUpdateAvailable ? 'Settings — Update available (⌘/Ctrl+,)' : 'Settings (⌘/Ctrl+,)'}
-              onClick={() => { userNavigatedRef.current = true; setView('settings') }}
-            >
-              <SettingsIcon size={16} />
-              {updater.hasUpdateAvailable && <span className="utility-badge-dot" aria-hidden="true" />}
-            </button>
+            <Tooltip content="Keyboard Shortcuts" shortcut="?" side="bottom">
+              <button
+                type="button"
+                className={`utility-button ${shortcutsOpen ? 'active' : ''}`}
+                aria-label="Keyboard shortcuts"
+                aria-expanded={shortcutsOpen}
+                onClick={() => setShortcutsOpen(true)}
+              ><KeyboardIcon size={16} /></button>
+            </Tooltip>
+            <Tooltip content="Trash" side="bottom">
+              <button
+                type="button"
+                className={`utility-button ${view === 'trash' ? 'active' : ''}`}
+                aria-label="Trash"
+                aria-current={view === 'trash' ? 'page' : undefined}
+                onClick={() => { userNavigatedRef.current = true; setView('trash') }}
+              ><TrashIcon size={16} /></button>
+            </Tooltip>
+            <Tooltip content={updater.hasUpdateAvailable ? 'Settings — Update available' : 'Settings'} shortcut="⌘/Ctrl+," side="bottom">
+              <button
+                type="button"
+                className={`utility-button ${view === 'settings' ? 'active' : ''}`}
+                aria-label={updater.hasUpdateAvailable ? 'Settings (update available)' : 'Settings'}
+                aria-current={view === 'settings' ? 'page' : undefined}
+                onClick={() => { userNavigatedRef.current = true; setView('settings') }}
+              >
+                <SettingsIcon size={16} />
+                {updater.hasUpdateAvailable && <span className="utility-badge-dot" aria-hidden="true" />}
+              </button>
+            </Tooltip>
           </div>
         </div>
       </header>
@@ -603,20 +631,24 @@ function AppShell() {
           </>}
           {view === 'trash' && <>
             {trash.isError && <LoadError error={trash.error} retry={() => void trash.refetch()} />}
-            <TrashView kind={trashKind} entries={trash.data ?? []} loading={trash.isLoading} pendingKey={pendingKey} onKindChange={setTrashKind} onAction={perform} />
+            <Suspense fallback={<div className="loading-state">Loading Trash…</div>}>
+              <TrashView kind={trashKind} entries={trash.data ?? []} loading={trash.isLoading} pendingKey={pendingKey} onKindChange={setTrashKind} onAction={perform} />
+            </Suspense>
           </>}
           {view === 'settings' && <>
             {settingsQuery.isError && <LoadError error={settingsQuery.error} retry={() => void settingsQuery.refetch()} />}
-            <SettingsView
-              settings={effectiveSettings}
-              clock={clock.data}
-              today={today}
-              pendingKey={pendingKey}
-              loading={settingsQuery.isLoading}
-              updater={updater}
-              onUpdateSettings={updateSettings}
-              onAction={perform}
-            />
+            <Suspense fallback={<div className="loading-state">Loading Settings…</div>}>
+              <SettingsView
+                settings={effectiveSettings}
+                clock={clock.data}
+                today={today}
+                pendingKey={pendingKey}
+                loading={settingsQuery.isLoading}
+                updater={updater}
+                onUpdateSettings={updateSettings}
+                onAction={perform}
+              />
+            </Suspense>
           </>}
         </main>
 
@@ -638,7 +670,12 @@ function AppShell() {
         />}
       </div>
 
-      {calendarProject && <ProgressCalendarModal project={calendarProject} today={today} pending={pendingKey === `calendar:${calendarProject.id}`} onAction={perform} onClose={() => setCalendarProjectId(null)} />}
+      {calendarProject && <Suspense fallback={null}>
+        <ProgressCalendarModal project={calendarProject} today={today} pending={pendingKey === `calendar:${calendarProject.id}`} onAction={perform} onClose={() => setCalendarProjectId(null)} />
+      </Suspense>}
+      {shortcutsOpen && <Suspense fallback={null}>
+        <ShortcutsModal singleKeyEnabled={effectiveSettings.singleKeyShortcuts} onClose={() => setShortcutsOpen(false)} />
+      </Suspense>}
     </div>
   </SettingsProvider>
 }

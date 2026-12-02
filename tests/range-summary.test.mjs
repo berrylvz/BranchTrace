@@ -3,6 +3,7 @@ import test from 'node:test'
 import {
   buildRangePreset,
   computeRangeSummary,
+  countProjectsWithProgress,
   detectRangePreset,
   formatProjectParentSummary,
   MAX_RANGE_DAYS,
@@ -18,6 +19,18 @@ const emptyDay = (date) => ({
   plannedReminders: [],
   overdueReminders: [],
   crossDayCompletedReminders: [],
+})
+
+test('counts distinct projects with logs including those completed on the same day', () => {
+  assert.equal(countProjectsWithProgress(emptyDay('2026-11-30')), 0)
+  assert.equal(countProjectsWithProgress({
+    progressedProjects: [{ projectId: 'a' }, { projectId: 'b' }],
+    completedProjects: [
+      { projectId: 'b', progressedSameDay: true },
+      { projectId: 'c', progressedSameDay: true },
+      { projectId: 'd', progressedSameDay: false },
+    ],
+  }), 3)
 })
 
 test('normalizeDateRange handles reversed bounds and clamps ranges above 30 days', () => {

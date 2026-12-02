@@ -21,7 +21,7 @@ export function useGlobalShortcut(
       if (event.defaultPrevented || event.isComposing) return
       if (!allowModifiers && (event.ctrlKey || event.metaKey || event.altKey)) return
       if (document.getElementById('root')?.hasAttribute('inert')) return
-      if (document.querySelector('[role="menu"]')) return
+      if (document.querySelector('[role="menu"], [data-floating-popover]')) return
       if (isEditableElement(event.target)) return
       handlerRef.current(event)
     }

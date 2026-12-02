@@ -1,5 +1,5 @@
-import { Component, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
-import type { FormEvent, ReactNode } from 'react'
+import { cloneElement, Component, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import type { FocusEvent, FormEvent, HTMLAttributes, MouseEvent, PointerEvent as ReactPointerEvent, ReactElement, ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import type { ProjectStatus } from '../types'
 import {
@@ -12,6 +12,7 @@ import {
   MinusIcon,
   MoreHorizontalIcon,
 } from './icons'
+import { DateField } from './DateField'
 
 export interface NoticeAction {
   label: string
@@ -48,6 +49,139 @@ export function isEditableElement(target: EventTarget | null) {
   if (!(target instanceof HTMLElement)) return false
   const tag = target.tagName
   return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable
+}
+
+export function Tooltip({
+  content,
+  shortcut,
+  side = 'top',
+  delayMs = 300,
+  disabled = false,
+  children,
+}: {
+  content: ReactNode
+  shortcut?: string
+  side?: 'top' | 'bottom'
+  delayMs?: number
+  disabled?: boolean
+  children: ReactElement<HTMLAttributes<HTMLElement>>
+}) {
+  const [open, setOpen] = useState(false)
+  const [position, setPosition] = useState<{ top: number; left: number; placement: 'top' | 'bottom' } | null>(null)
+  const anchorRef = useRef<HTMLElement | null>(null)
+  const tipRef = useRef<HTMLDivElement>(null)
+  const timerRef = useRef<number>()
+  const tooltipId = useId()
+
+  const close = useCallback(() => {
+    window.clearTimeout(timerRef.current)
+    setOpen(false)
+    setPosition(null)
+  }, [])
+
+  useEffect(() => {
+    if (disabled || !content) close()
+  }, [disabled, content, close])
+
+  useEffect(() => () => window.clearTimeout(timerRef.current), [])
+
+  useLayoutEffect(() => {
+    if (!open || !anchorRef.current || !tipRef.current) return
+    const updatePosition = () => {
+      const anchor = anchorRef.current
+      const tip = tipRef.current
+      if (!anchor || !tip || !anchor.isConnected) {
+        close()
+        return
+      }
+      const rect = anchor.getBoundingClientRect()
+      const tipRect = tip.getBoundingClientRect()
+      const gap = 6
+      let placement = side
+      if (side === 'top' && rect.top - tipRect.height - gap < 8) {
+        placement = 'bottom'
+      } else if (side === 'bottom' && rect.bottom + tipRect.height + gap > window.innerHeight - 8) {
+        placement = 'top'
+      }
+      const top = placement === 'top'
+        ? Math.max(8, rect.top - tipRect.height - gap)
+        : Math.min(window.innerHeight - tipRect.height - 8, rect.bottom + gap)
+      const centeredLeft = rect.left + (rect.width - tipRect.width) / 2
+      const left = Math.max(8, Math.min(centeredLeft, window.innerWidth - tipRect.width - 8))
+      setPosition((prev) => (prev && prev.top === top && prev.left === left && prev.placement === placement ? prev : { top, left, placement }))
+    }
+    updatePosition()
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') close()
+    }
+    window.addEventListener('scroll', close, true)
+    window.addEventListener('resize', close)
+    window.addEventListener('keydown', onKeyDown)
+    return () => {
+      window.removeEventListener('scroll', close, true)
+      window.removeEventListener('resize', close)
+      window.removeEventListener('keydown', onKeyDown)
+    }
+  }, [open, side, close])
+
+  if (disabled || !content) {
+    return children
+  }
+
+  const childProps = children.props
+  const existingDescribedBy = childProps['aria-describedby']
+  const describedBy = open
+    ? [existingDescribedBy, tooltipId].filter(Boolean).join(' ')
+    : existingDescribedBy
+
+  const trigger = cloneElement(children, {
+    'aria-describedby': describedBy || undefined,
+    onMouseEnter: (event: MouseEvent<HTMLElement>) => {
+      childProps.onMouseEnter?.(event)
+      anchorRef.current = event.currentTarget
+      window.clearTimeout(timerRef.current)
+      timerRef.current = window.setTimeout(() => setOpen(true), delayMs)
+    },
+    onMouseLeave: (event: MouseEvent<HTMLElement>) => {
+      childProps.onMouseLeave?.(event)
+      close()
+    },
+    onFocus: (event: FocusEvent<HTMLElement>) => {
+      childProps.onFocus?.(event)
+      if (event.currentTarget.matches(':focus-visible')) {
+        anchorRef.current = event.currentTarget
+        window.clearTimeout(timerRef.current)
+        setOpen(true)
+      }
+    },
+    onBlur: (event: FocusEvent<HTMLElement>) => {
+      childProps.onBlur?.(event)
+      close()
+    },
+    onPointerDown: (event: ReactPointerEvent<HTMLElement>) => {
+      childProps.onPointerDown?.(event)
+      close()
+    },
+  })
+
+  return <>
+    {trigger}
+    {open && createPortal(<div
+      ref={tipRef}
+      id={tooltipId}
+      role="tooltip"
+      className={`ui-tooltip placement-${position?.placement ?? side}`}
+      style={{
+        top: position?.top ?? 0,
+        left: position?.left ?? 0,
+        visibility: position ? 'visible' : 'hidden',
+      }}
+    >
+      <span className="ui-tooltip-text">{content}</span>
+      {shortcut && <kbd className="ui-tooltip-kbd">{shortcut}</kbd>}
+    </div>, document.body)}
+  </>
 }
 
 export class AppErrorBoundary extends Component<{ children: ReactNode }, { error: unknown | null }> {
@@ -185,37 +319,38 @@ export function ActionMenu({
   }
 
   return <>
-    <button
-      ref={trigger}
-      id={id}
-      type="button"
-      className={`more-button ${active ? 'selected' : ''}`}
-      aria-label={label}
-      title={label}
-      aria-haspopup="menu"
-      aria-expanded={open}
-      aria-controls={open ? `${id}-menu` : undefined}
-      disabled={disabled}
-      onClick={() => {
-        firstFocus.current = 'first'
-        setPosition(null)
-        if (contextAnchor) {
-          onContextClose?.()
-          setTriggerOpen(true)
-        } else {
-          setTriggerOpen(!triggerOpen)
-        }
-      }}
-      onKeyDown={(event) => {
-        if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-          event.preventDefault()
-          firstFocus.current = event.key === 'ArrowUp' ? 'last' : 'first'
+    <Tooltip content={label} disabled={open || disabled}>
+      <button
+        ref={trigger}
+        id={id}
+        type="button"
+        className={`more-button ${active ? 'selected' : ''}`}
+        aria-label={label}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-controls={open ? `${id}-menu` : undefined}
+        disabled={disabled}
+        onClick={() => {
+          firstFocus.current = 'first'
           setPosition(null)
-          onContextClose?.()
-          setTriggerOpen(true)
-        }
-      }}
-    ><MoreHorizontalIcon size={16} /></button>
+          if (contextAnchor) {
+            onContextClose?.()
+            setTriggerOpen(true)
+          } else {
+            setTriggerOpen(!triggerOpen)
+          }
+        }}
+        onKeyDown={(event) => {
+          if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+            event.preventDefault()
+            firstFocus.current = event.key === 'ArrowUp' ? 'last' : 'first'
+            setPosition(null)
+            onContextClose?.()
+            setTriggerOpen(true)
+          }
+        }}
+      ><MoreHorizontalIcon size={16} /></button>
+    </Tooltip>
     {open && createPortal(<div
       ref={menu}
       id={`${id}-menu`}
@@ -275,13 +410,18 @@ export function Modal({ title, description, children, onClose, busy = false, cla
     const onKeyDown = (event: KeyboardEvent) => {
       if (currentDialog && modalStack[modalStack.length - 1] !== currentDialog) return
       if (event.key === 'Escape') {
-        if (document.querySelector('[role="menu"]')) return
+        if (document.querySelector('[role="menu"], [data-floating-popover]')) return
         event.preventDefault()
         event.stopPropagation()
         if (!busyRef.current) closeRef.current()
       }
       if (event.key !== 'Tab') return
-      const controls = Array.from(currentDialog?.querySelectorAll<HTMLElement>(focusableSelector) ?? []).filter((element) => element.getClientRects().length > 0)
+      const datePopoverId = currentDialog?.querySelector('.date-field-trigger[aria-expanded="true"]')?.getAttribute('aria-controls')
+      const datePopover = datePopoverId ? document.getElementById(datePopoverId) : null
+      const controls = [
+        ...(currentDialog?.querySelectorAll<HTMLElement>(focusableSelector) ?? []),
+        ...(datePopover?.querySelectorAll<HTMLElement>(focusableSelector) ?? []),
+      ].filter((element) => element.tabIndex >= 0 && element.getClientRects().length > 0)
       const first = controls[0]
       const last = controls[controls.length - 1]
       if (!first) {
@@ -290,7 +430,8 @@ export function Modal({ title, description, children, onClose, busy = false, cla
       } else if (event.shiftKey && (document.activeElement === first || document.activeElement === currentDialog)) {
         event.preventDefault()
         last.focus()
-      } else if (!event.shiftKey && (document.activeElement === last || !currentDialog?.contains(document.activeElement))) {
+      } else if (!event.shiftKey && (document.activeElement === last
+        || (!currentDialog?.contains(document.activeElement) && !datePopover?.contains(document.activeElement)))) {
         event.preventDefault()
         first.focus()
       }
@@ -376,7 +517,9 @@ export function FormDialog({ title, label, initialValue, kind = 'text', options 
       <label className="field-label" htmlFor={id}>{label}</label>
       {kind === 'select'
         ? <select id={id} className="form-input" data-autofocus value={value} onChange={(event) => setValue(event.target.value)} disabled={submitting}>{options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select>
-        : <input id={id} className="form-input" data-autofocus type={kind} required value={value} min={min} max={max} disabled={submitting} onChange={(event) => setValue(event.target.value)} onFocus={(event) => { if (kind === 'text') event.currentTarget.select() }} />}
+        : kind === 'date'
+          ? <DateField id={id} className="form-input" autoFocus value={value} min={min} max={max} disabled={submitting} ariaLabel={label} onChange={setValue} />
+          : <input id={id} className="form-input" data-autofocus type={kind} required value={value} min={min} max={max} disabled={submitting} onChange={(event) => setValue(event.target.value)} onFocus={(event) => { if (kind === 'text') event.currentTarget.select() }} />}
       {error && <p className="form-error" role="alert">{error}</p>}
       <div className="dialog-actions"><button type="button" className="secondary-button" disabled={submitting} onClick={onClose}>Cancel</button><button type="submit" className="primary-button" disabled={submitting || (kind !== 'select' && !value.trim())}>{submitting ? 'Saving…' : submitLabel}</button></div>
     </form>
@@ -518,9 +661,15 @@ export function DateNavigator({
   disabled?: boolean
 }) {
   return <div className="date-navigator" role="group" aria-label="Date navigation">
-    <button type="button" disabled={disabled} onClick={onPrev} aria-label={prevLabel} title={`${prevLabel} (←)`}><ArrowLeftIcon size={15} /></button>
-    <button type="button" className={isCurrent ? 'is-current' : ''} disabled={disabled} onClick={onToday} title={`Jump to ${todayLabel.toLowerCase()} (T)`}>{todayLabel}</button>
-    <button type="button" disabled={disabled} onClick={onNext} aria-label={nextLabel} title={`${nextLabel} (→)`}><ArrowRightIcon size={15} /></button>
+    <Tooltip content={prevLabel} shortcut="←" disabled={disabled}>
+      <button type="button" disabled={disabled} onClick={onPrev} aria-label={prevLabel}><ArrowLeftIcon size={15} /></button>
+    </Tooltip>
+    <Tooltip content={`Jump to ${todayLabel.toLowerCase()}`} shortcut="T" disabled={disabled}>
+      <button type="button" className={isCurrent ? 'is-current' : ''} disabled={disabled} onClick={onToday}>{todayLabel}</button>
+    </Tooltip>
+    <Tooltip content={nextLabel} shortcut="→" disabled={disabled}>
+      <button type="button" disabled={disabled} onClick={onNext} aria-label={nextLabel}><ArrowRightIcon size={15} /></button>
+    </Tooltip>
   </div>
 }
 
@@ -548,7 +697,7 @@ export function SidePanel({
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented) return
-      if (document.querySelector('[role="dialog"]') || document.querySelector('[role="menu"]')) return
+      if (document.querySelector('[role="dialog"]') || document.querySelector('[role="menu"], [data-floating-popover]')) return
       if (isEditableElement(event.target)) return
       const panels = document.querySelectorAll('.side-panel')
       if (panels.length > 0 && panels[panels.length - 1] !== panelRef.current) return
@@ -569,9 +718,11 @@ export function SidePanel({
         </div>
         <div className="side-panel-header-actions">
           {headerActions}
-          <button type="button" className="icon-button" onClick={onClose} aria-label={`Close ${title}`} title="Close (Esc)">
-            <CloseIcon size={15} />
-          </button>
+          <Tooltip content="Close" shortcut="Esc" side="bottom">
+            <button type="button" className="icon-button" onClick={onClose} aria-label={`Close ${title}`}>
+              <CloseIcon size={15} />
+            </button>
+          </Tooltip>
         </div>
       </header>
       <div className="side-panel-body">

@@ -210,6 +210,72 @@ export function filterProjectTree(
   }
 }
 
+export function computeProjectFilterCounts(
+  projects: readonly ProjectDto[],
+  today: ISODate,
+  inactiveDays: number,
+): Record<ProjectFilter, number> {
+  const counts: Record<ProjectFilter, number> = {
+    all: 0,
+    active: 0,
+    completed: 0,
+    canceled: 0,
+    'planned-today': 0,
+    'logged-today': 0,
+    'not-logged-today': 0,
+    inactive: 0,
+    archived: 0,
+  }
+  for (const project of projects) {
+    if (isProjectArchived(project)) {
+      counts.archived += 1
+      continue
+    }
+    counts.all += 1
+    if (project.status === 'active') counts.active += 1
+    else if (project.status === 'completed') counts.completed += 1
+    else if (project.status === 'canceled') counts.canceled += 1
+    if (project.plannedToday) counts['planned-today'] += 1
+    if (project.progressedToday) counts['logged-today'] += 1
+    else if (project.status === 'active') counts['not-logged-today'] += 1
+    if (isProjectInactive(project, today, inactiveDays)) counts.inactive += 1
+  }
+  return counts
+}
+
+export function computeDuplicateProjectShortIds(projects: readonly ProjectDto[]): Map<string, string> {
+  const byId = new Map(projects.map((item) => [item.id, item]))
+  const pathGroups = new Map<string, string[]>()
+
+  for (const project of projects) {
+    const path: string[] = []
+    const visited = new Set<string>()
+    let current: ProjectDto | undefined = project
+    while (current && !visited.has(current.id)) {
+      visited.add(current.id)
+      path.unshift(current.title)
+      current = current.parentId ? byId.get(current.parentId) : undefined
+    }
+    const key = JSON.stringify(path)
+    const group = pathGroups.get(key)
+    if (group) group.push(project.id)
+    else pathGroups.set(key, [project.id])
+  }
+
+  const result = new Map<string, string>()
+  for (const ids of pathGroups.values()) {
+    if (ids.length <= 1) continue
+    for (const id of ids) {
+      let length = Math.min(4, id.length)
+      while (length < id.length && ids.some((other) => other !== id && other.startsWith(id.slice(0, length)))) {
+        length += 1
+      }
+      result.set(id, id.slice(0, length))
+    }
+  }
+  return result
+}
+
 export function collectAncestorIds(projects: ProjectDto[], projectId: string): string[] {
   const byId = new Map(projects.map((item) => [item.id, item]))
   const ancestors: string[] = []

@@ -5,6 +5,8 @@ import {
   buildProgressDatesMapFromWeeks,
   canArchiveProject,
   collectAncestorIds,
+  computeDuplicateProjectShortIds,
+  computeProjectFilterCounts,
   filterProjectTree,
   isProjectInactive,
 } from '../src/project-filters.ts'
@@ -188,4 +190,46 @@ test('filterProjectTree hides archived projects by default, reveals them under a
   assert.equal(canArchiveProject(doneParent, [doneParent, activeChild]), false)
   assert.equal(canArchiveProject(doneParent, [doneParent, doneChild]), true)
   assert.equal(canArchiveProject(archivedRoot, [archivedRoot]), false)
+})
+
+test('computeProjectFilterCounts counts status, today, inactive, and archived groups accurately', () => {
+  const today = '2026-11-30'
+  const projects = [
+    makeProject({ id: 'a1', status: 'active', plannedToday: true, progressedToday: true, recentProgressDates: [today], progressCount: 2 }),
+    makeProject({ id: 'a2', status: 'active', plannedToday: true, progressedToday: false, recentProgressDates: ['2026-11-28'], progressCount: 1 }),
+    makeProject({ id: 'a3', status: 'active', plannedToday: false, progressedToday: false, recentProgressDates: ['2026-11-01'], progressCount: 1 }),
+    makeProject({ id: 'c1', status: 'completed', completedDate: '2026-11-29', progressedToday: true, recentProgressDates: [today], progressCount: 3 }),
+    makeProject({ id: 'x1', status: 'canceled', canceledDate: '2026-11-20' }),
+    makeProject({ id: 'ar1', status: 'completed', completedDate: '2026-10-01', archivedAt: '2026-11-30T00:00:00Z' }),
+  ]
+
+  const counts = computeProjectFilterCounts(projects, today, 14)
+  assert.deepEqual(counts, {
+    all: 5,
+    active: 3,
+    completed: 1,
+    canceled: 1,
+    'planned-today': 2,
+    'logged-today': 2,
+    'not-logged-today': 2,
+    inactive: 1,
+    archived: 1,
+  })
+})
+
+test('computeDuplicateProjectShortIds disambiguates same-path projects with minimal unique prefixes', () => {
+  const root = makeProject({ id: 'root-0001', title: 'BranchTrace v1.2 Release' })
+  const dupA = makeProject({ id: 'a4c1e999', parentId: 'root-0001', title: 'Release Checklist' })
+  const dupB = makeProject({ id: 'a4c1f111', parentId: 'root-0001', title: 'Release Checklist' })
+  const unique = makeProject({ id: 'b9990000', parentId: 'root-0001', title: 'Other Task' })
+  const differentParent = makeProject({ id: 'c8880000', parentId: null, title: 'Release Checklist' })
+  const titleWithSeparator = makeProject({ id: 'd7770000', title: 'BranchTrace v1.2 Release / Release Checklist' })
+
+  const map = computeDuplicateProjectShortIds([root, dupA, dupB, unique, differentParent, titleWithSeparator])
+  assert.equal(map.get('a4c1e999'), 'a4c1e')
+  assert.equal(map.get('a4c1f111'), 'a4c1f')
+  assert.equal(map.has('b9990000'), false)
+  assert.equal(map.has('c8880000'), false)
+  assert.equal(map.has('d7770000'), false)
+  assert.equal(map.has('root-0001'), false)
 })
