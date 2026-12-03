@@ -4,6 +4,15 @@
 
 ---
 
+## v1.3.0（Apple Design 桌面体验升级、原生菜单栏、独立设置窗口与无障碍改进）
+
+- **导航与窗口壳层** 顶部导航栏升级为可折叠左侧边栏（支持主视图与 `Library` 归档/回收站分组，窄屏自动折叠为抽屉）；页面工具栏收敛为三段式并新增滚动边缘磨砂过渡，macOS 支持 Overlay 集成标题栏与侧边栏原生材质。
+- **原生菜单栏与跨平台快捷键** 新增桌面端原生系统菜单（File / Edit / View / Window / Help，macOS 含应用菜单），按平台自动渲染快捷键符号（macOS `⌃⌥⇧⌘`、Linux/Windows `Ctrl+Alt+Shift+`），并新增会话级全局撤销/重做栈（`⌘Z` / `⇧⌘Z`、`Ctrl+Z` / `Ctrl+Shift+Z`）。
+- **独立设置窗口与精简面板** 桌面端设置改为独立辅助窗口与 4 面板固定工具栏（`General / Workspace / Data & Backup / Updates`），跨窗口修改设置与数据实时同步；Calendar 将视图切换、提醒显示与图例收敛进 `View` 弹出层。
+- **无障碍与视觉工艺** 全面对齐 Apple 系统字体栈与 10px 最小字号底线，全量浅色/深色与 5 套强调色通过 WCAG AA 对比度校验，完整支持 `Increase Contrast`、`Reduce Transparency` 与无条件 `Reduce Motion`，并重绘全套矢量与多分辨率应用图标（PNG / ICO / ICNS）。
+
+---
+
 ## v1.2.1（项目筛选、每日计划与日历交互改进）
 
 - **Projects** 按状态、今日活动、长期未推进和归档情况筛选，各选项显示项目数量。同路径重名项目显示短 ID。
