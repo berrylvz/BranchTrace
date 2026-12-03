@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="bg-grad" x1="512" y1="0" x2="512" y2="1024" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#278365" />
+      <stop offset="52%" stop-color="#1b604a" />
+      <stop offset="100%" stop-color="#103d2f" />
+    </linearGradient>
+    <radialGradient id="top-glow" cx="512" cy="140" r="640" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#a8f0d0" stop-opacity="0.22" />
+      <stop offset="60%" stop-color="#6bc49c" stop-opacity="0.05" />
+      <stop offset="100%" stop-color="#103d2f" stop-opacity="0" />
+    </radialGradient>
+    <linearGradient id="branch-grad" x1="344" y1="240" x2="680" y2="760" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffffff" />
+      <stop offset="100%" stop-color="#e7f7ef" />
+    </linearGradient>
+    <linearGradient id="mint-node" x1="620" y1="640" x2="740" y2="768" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#9cf2cb" />
+      <stop offset="100%" stop-color="#5cc898" />
+    </linearGradient>
+    <filter id="symbol-shadow" x="150" y="150" width="724" height="760" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feDropShadow dx="0" dy="18" stdDeviation="20" flood-color="#072118" flood-opacity="0.34" />
+    </filter>
+  </defs>
+
+  <!-- Full-bleed background canvas (OS applies platform corner mask) -->
+  <rect width="1024" height="1024" fill="url(#bg-grad)" />
+  <rect width="1024" height="1024" fill="url(#top-glow)" />
+
+  <!-- Centered optical foreground symbol -->
+  <g filter="url(#symbol-shadow)">
+    <!-- Trunk and lower curved branch -->
+    <path
+      d="M 344 304 V 592 A 112 112 0 0 0 456 704 H 680"
+      fill="none"
+      stroke="#ffffff"
+      stroke-width="64"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+    />
+    <!-- Upper curved branch -->
+    <path
+      d="M 344 352 A 92 92 0 0 0 436 444 H 680"
+      fill="none"
+      stroke="#ffffff"
+      stroke-width="64"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+    />
+    <!-- Root node -->
+    <circle cx="344" cy="304" r="68" fill="#ffffff" />
+    <!-- Upper milestone node -->
+    <circle cx="680" cy="444" r="64" fill="#ffffff" />
+    <!-- Active progressed branch node -->
+    <circle cx="680" cy="704" r="64" fill="url(#mint-node)" />
+    <circle cx="680" cy="704" r="24" fill="#ffffff" fill-opacity="0.92" />
+  </g>
+</svg>

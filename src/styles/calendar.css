@@ -59,10 +59,42 @@
   padding: 14px;
   border: 1px solid var(--color-border-strong);
   border-radius: var(--radius-lg);
-  background: var(--color-surface-elevated);
+  background: var(--color-popover-glass);
+  -webkit-backdrop-filter: blur(20px) saturate(1.35);
+  backdrop-filter: blur(20px) saturate(1.35);
   color: var(--color-text-primary);
   box-shadow: var(--shadow-floating);
   animation: menu-in var(--transition-fast);
+}
+.calendar-display-popover {
+  width: min(300px, calc(100vw - 16px));
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.calendar-display-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.calendar-display-label {
+  font-size: var(--font-size-xs);
+  font-weight: 600;
+  color: var(--color-text-secondary);
+}
+.calendar-display-legend {
+  padding-top: 10px;
+  border-top: 1px solid var(--color-border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: var(--font-size-xs);
+  color: var(--color-text-secondary);
+}
+.calendar-display-tip {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-xs);
+  line-height: 1.4;
 }
 .calendar-create-popover-form {
   display: flex;
@@ -257,13 +289,13 @@
 .month-cell.last-row { border-bottom: 0; }
 .month-cell.weekend { background: var(--color-calendar-weekend); }
 .month-cell.outside-month { background: var(--color-calendar-outside); }
-.month-cell.outside-month .month-day-number { color: var(--color-text-muted); opacity: .72; font-weight: 500; }
+.month-cell.outside-month .month-day-number { color: var(--color-text-muted); font-weight: 500; }
 .month-cell.outside-month .month-cell-items,
-.month-cell.outside-month .month-project-stats { opacity: .58; transition: opacity var(--transition-fast); }
+.month-cell.outside-month .month-project-stats { opacity: .82; transition: opacity var(--transition-fast); }
 .month-cell.outside-month:hover .month-cell-items,
 .month-cell.outside-month:hover .month-project-stats,
 .month-cell.outside-month:focus-within .month-cell-items,
-.month-cell.outside-month:focus-within .month-project-stats { opacity: .92; }
+.month-cell.outside-month:focus-within .month-project-stats { opacity: 1; }
 .month-cell:hover { background: var(--color-surface-hover); }
 
 .month-cell.today { background: var(--color-surface); }
@@ -276,7 +308,7 @@
   border-radius: var(--radius-full);
   background: var(--color-primary-fill, var(--color-primary));
   color: var(--color-primary-ink);
-  font-weight: 650;
+  font-weight: 600;
 }
 
 .month-cell.selected {
@@ -307,7 +339,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
   font-size: var(--font-size-xs);
-  font-weight: 650;
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
   color: var(--color-text-primary);
 }
@@ -491,6 +523,7 @@
 
 /* Reminder Rows (Cell Preview, Overdue Banner, Day Detail Panel, Summary) */
 .reminder-check {
+  position: relative;
   width: 16px;
   height: 16px;
   margin-top: 2px;
@@ -503,6 +536,11 @@
   color: var(--color-primary-ink);
   background: transparent;
   transition: background-color var(--transition-fast), border-color var(--transition-fast);
+}
+.reminder-check::before {
+  content: '';
+  position: absolute;
+  inset: -4px;
 }
 .reminder-check:hover:not(:disabled) { border-color: var(--color-primary); }
 
@@ -538,10 +576,13 @@
   overflow: hidden;
 }
 .month-reminder-row.preview .month-reminder-check {
-  width: 13px;
-  height: 13px;
+  width: 14px;
+  height: 14px;
   margin-top: 0;
   border-radius: 3px;
+}
+.month-reminder-row.preview .month-reminder-check::before {
+  inset: -4px;
 }
 .month-reminder-row.preview .month-reminder-title {
   flex: 1;
@@ -693,8 +734,15 @@
 }
 .month-reminder-row .more-button,
 .reminder-delete-btn {
-  width: 24px;
-  height: 24px;
+  position: relative;
+  width: 26px;
+  height: 26px;
+}
+.month-reminder-row .more-button::before,
+.reminder-delete-btn::before {
+  content: '';
+  position: absolute;
+  inset: -2px;
 }
 .month-reminder-row.in-panel .reminder-delete-btn,
 .month-reminder-row.in-panel .more-button {
@@ -727,7 +775,7 @@
   color: var(--color-danger);
   background: var(--color-danger-soft);
 }
-.modal-drag-handle { width: 16px; height: 20px; margin-top: 1px; }
+.modal-drag-handle { width: 20px; height: 22px; margin-top: 1px; }
 .month-reminder-row.in-panel:hover .modal-drag-handle,
 .month-reminder-row.in-panel:focus-within .modal-drag-handle { opacity: 1; }
 
@@ -969,7 +1017,7 @@
 .weekly-metric-value {
   font-size: var(--font-size-xl);
   line-height: 1.2;
-  font-weight: 650;
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
   color: var(--color-text-primary);
 }
@@ -1072,12 +1120,12 @@
   color: var(--color-text-primary);
 }
 .range-chart.span-compact .range-chart-value {
-  opacity: .72;
+  color: var(--color-text-muted);
 }
 .range-chart.span-compact .range-chart-col:hover .range-chart-value,
 .range-chart.span-compact .range-chart-col:focus-visible .range-chart-value,
 .range-chart.span-compact .range-chart-col.is-selected .range-chart-value {
-  opacity: 1;
+  color: var(--color-text-primary);
 }
 
 .range-chart-track {
@@ -1310,6 +1358,7 @@
 .range-strip-cell.is-completed {
   background: var(--color-completed-accent);
   border-color: var(--color-completed-accent);
+  border-radius: var(--radius-full);
 }
 .range-strip-cell.is-future {
   opacity: .35;

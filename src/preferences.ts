@@ -91,6 +91,8 @@ const CACHE_KEYS = {
   bootVisual: 'branchtrace:boot:visual-prefs',
   lastView: 'branchtrace:ui:last-view',
   monthPresentation: 'branchtrace:ui:month-presentation',
+  sidebarVisible: 'branchtrace:ui:sidebar-visible',
+  lastSettingsSection: 'branchtrace:ui:settings-section',
 } as const
 
 const THEME_MODES: readonly ThemeMode[] = ['light', 'dark', 'system']
@@ -222,6 +224,28 @@ export function loadMonthPresentation(): MonthPresentation {
 
 export function saveMonthPresentation(presentation: MonthPresentation): void {
   safeSet(CACHE_KEYS.monthPresentation, presentation)
+}
+
+export function loadSidebarVisible(): boolean {
+  return safeGet(CACHE_KEYS.sidebarVisible) !== 'false'
+}
+
+export function saveSidebarVisible(visible: boolean): void {
+  safeSet(CACHE_KEYS.sidebarVisible, visible ? 'true' : 'false')
+}
+
+export type SettingsPaneId = 'general' | 'workspace' | 'storage' | 'updates'
+
+export function loadLastSettingsSection(): SettingsPaneId {
+  const raw = safeGet(CACHE_KEYS.lastSettingsSection)
+  if (raw === 'general' || raw === 'workspace' || raw === 'storage' || raw === 'updates') {
+    return raw
+  }
+  return 'general'
+}
+
+export function saveLastSettingsSection(section: SettingsPaneId): void {
+  safeSet(CACHE_KEYS.lastSettingsSection, section)
 }
 
 export function readLegacyLocalPreferences(): AppSettingsPatch | null {

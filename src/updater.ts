@@ -161,7 +161,7 @@ export function formatUpdaterError(error: unknown): string {
   const lower = raw.toLowerCase()
 
   if (lower.includes('authentication failed') || lower.includes('cancelled') || lower.includes('canceled')) {
-    return 'Administrator authentication was cancelled. Try again when ready to install the .deb update.'
+    return 'Administrator authentication was cancelled. Try again when ready to install the update.'
   }
   if (lower.includes('failed to install .deb') || lower.includes('failed to install package')) {
     return 'dpkg could not install the update package. Ensure no other apt/dpkg process is running and try again.'
@@ -173,7 +173,9 @@ export function formatUpdaterError(error: unknown): string {
     return 'No published update release was found on GitHub Releases yet.'
   }
   if (lower.includes('not found in the response') || lower.includes('fallback platforms')) {
-    return 'No matching .deb package for this platform was found in the latest release.'
+    return lower.includes('deb')
+      ? 'No matching .deb package for this platform was found in the latest release.'
+      : 'No matching update package for this platform was found in the latest release.'
   }
   if (lower.includes('error sending request') || lower.includes('timed out') || lower.includes('dns') || lower.includes('connect') || lower.includes('network')) {
     return 'Unable to reach GitHub Releases. Check your internet connection and try again.'

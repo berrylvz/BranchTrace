@@ -46,10 +46,10 @@ export function computeMonthCellMetrics(cellWidth: number, cellHeight: number): 
       : 'compact'
 
   const base = density === 'comfortable'
-    ? { padY: 6, padX: 6, cellGap: 4, headerHeight: 22, itemHeight: 22, itemGap: 3, moreHeight: 18 }
+    ? { padY: 6, padX: 6, cellGap: 4, headerHeight: 22, itemHeight: 22, itemGap: 3, moreHeight: 20 }
     : density === 'cozy'
-      ? { padY: 5, padX: 6, cellGap: 3, headerHeight: 20, itemHeight: 20, itemGap: 2, moreHeight: 17 }
-      : { padY: 4, padX: 5, cellGap: 2, headerHeight: 19, itemHeight: 19, itemGap: 2, moreHeight: 16 }
+      ? { padY: 5, padX: 6, cellGap: 3, headerHeight: 21, itemHeight: 21, itemGap: 2, moreHeight: 20 }
+      : { padY: 4, padX: 5, cellGap: 2, headerHeight: 20, itemHeight: 20, itemGap: 2, moreHeight: 20 }
 
   return {
     density,

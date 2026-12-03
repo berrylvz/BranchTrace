@@ -86,8 +86,8 @@
 
 .today-secondary-col {
   position: sticky;
-  top: calc(var(--topbar-height) + var(--page-pad-y));
-  max-height: calc(100dvh - var(--topbar-height) - var(--page-pad-y) * 2);
+  top: var(--page-pad-y);
+  max-height: calc(100dvh - var(--page-pad-y) * 2 - 44px);
 }
 
 .today-secondary-col .today-card {
@@ -244,6 +244,7 @@
 .plan-state-indicator.state-missed {
   border-color: var(--color-danger);
   background: var(--color-danger-soft);
+  color: var(--color-danger);
 }
 
 .plan-state-indicator.state-closed {
@@ -334,9 +335,9 @@
 }
 
 .plan-remove-btn {
-  opacity: .55;
-  width: 26px;
-  height: 26px;
+  opacity: .65;
+  width: 28px;
+  height: 28px;
 }
 
 .plan-item-row:hover .plan-remove-btn,
@@ -421,7 +422,7 @@
 
 .unplanned-add-btn {
   flex: 0 0 auto;
-  min-height: 24px;
+  min-height: 28px;
   padding: 0 8px;
   font-size: var(--font-size-xs);
   opacity: 0;

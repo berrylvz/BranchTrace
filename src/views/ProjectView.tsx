@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import type { KeyboardEvent } from 'react'
+import type { KeyboardEvent, ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { useQueries } from '@tanstack/react-query'
 import { api } from '../api'
@@ -7,6 +7,8 @@ import { ArchiveIcon, CheckIcon, ChevronDownIcon, CloseIcon, CollapseAllIcon, Ex
 import { EmptyState, Tooltip } from '../components/ui'
 import type { ActionRunner } from '../components/ui'
 import type { DropPosition } from '../constants'
+import { formatShortcut } from '../platform'
+import type { DesktopOs } from '../platform'
 import {
   buildProgressDatesMapFromWeeks,
   collectAncestorIds,
@@ -46,11 +48,16 @@ export function ProjectView({
   loading,
   pendingKey,
   today,
+  os,
   selectedProjectId,
   focusCreateTick,
   focusSearchTick,
   addChildRequest,
   locateTarget,
+  externalFilterRequest,
+  expandAllRequest,
+  sidebarToggle,
+  onFilterChange,
   onClearAddChildRequest,
   onAction,
   onOpenDetail,
@@ -60,11 +67,16 @@ export function ProjectView({
   loading: boolean
   pendingKey: string | null
   today: ISODate
+  os: DesktopOs
   selectedProjectId: string | null
   focusCreateTick: number
   focusSearchTick: number
   addChildRequest: { parentId: string; tick: number } | null
   locateTarget: { projectId: string; tick: number } | null
+  externalFilterRequest?: { filter: ProjectFilter; tick: number } | null
+  expandAllRequest?: { expanded: boolean; tick: number } | null
+  sidebarToggle?: ReactNode
+  onFilterChange?: (filter: ProjectFilter) => void
   onClearAddChildRequest: () => void
   onAction: ActionRunner
   onOpenDetail: (id: string) => void
@@ -72,6 +84,7 @@ export function ProjectView({
 }) {
   const { settings, updateSettings } = useAppSettingsContext()
   const [newTitle, setNewTitle] = useState('')
+  const [createOpen, setCreateOpen] = useState(false)
   const [searchQuery, setSearchQuery] = useState('')
   const [filter, setFilter] = useState<ProjectFilter>(() => settings.defaultProjectFilter)
   const filterTouchedRef = useRef(false)
@@ -82,6 +95,8 @@ export function ProjectView({
   const [locatedExpandedIds, setLocatedExpandedIds] = useState<Set<string>>(() => new Set())
   const [dragState, setDragState] = useState<DragProjectState | null>(null)
   const [dropTarget, setDropTarget] = useState<{ id: string; position: DropPosition } | null>(null)
+  const handledExternalFilterTick = useRef(0)
+  const handledExpandAllTick = useRef(0)
 
   useEffect(() => {
     if (!filterTouchedRef.current) {
@@ -89,13 +104,33 @@ export function ProjectView({
     }
   }, [settings.defaultProjectFilter])
 
+  useEffect(() => {
+    onFilterChange?.(filter)
+  }, [filter, onFilterChange])
+
+  useEffect(() => {
+    if (!externalFilterRequest || externalFilterRequest.tick === handledExternalFilterTick.current) return
+    handledExternalFilterTick.current = externalFilterRequest.tick
+    filterTouchedRef.current = true
+    setFilter(externalFilterRequest.filter)
+  }, [externalFilterRequest])
+
   const createInputRef = useRef<HTMLInputElement>(null)
   const searchInputRef = useRef<HTMLInputElement>(null)
   const treeRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
-    if (focusCreateTick > 0) createInputRef.current?.focus({ preventScroll: true })
+    if (focusCreateTick > 0) {
+      setCreateOpen(true)
+      window.requestAnimationFrame(() => createInputRef.current?.focus({ preventScroll: true }))
+    }
   }, [focusCreateTick])
+
+  useEffect(() => {
+    if (createOpen) {
+      window.requestAnimationFrame(() => createInputRef.current?.focus({ preventScroll: true }))
+    }
+  }, [createOpen])
 
   useEffect(() => {
     if (focusSearchTick > 0) {
@@ -103,6 +138,17 @@ export function ProjectView({
       searchInputRef.current?.select()
     }
   }, [focusSearchTick])
+
+  useEffect(() => {
+    if (!expandAllRequest || expandAllRequest.tick === handledExpandAllTick.current) return
+    handledExpandAllTick.current = expandAllRequest.tick
+    if (!expandAllRequest.expanded) setLocatedExpandedIds(new Set())
+    void onAction(
+      () => api.setAllProjectsExpanded(expandAllRequest.expanded),
+      expandAllRequest.expanded ? 'Expanded all projects' : 'Collapsed all projects',
+      { key: 'project:expand-all', invalidate: EXPAND_KEYS },
+    )
+  }, [expandAllRequest, onAction])
 
   useEffect(() => {
     if (!addChildRequest) return
@@ -328,11 +374,15 @@ export function ProjectView({
       ? `${filtered.directMatchCount} matching projects out of ${filtered.nonArchivedCount}`
       : `${filtered.nonArchivedCount} visible projects${filtered.archivedCount > 0 ? ` (${filtered.archivedCount} archived)` : ''}`
 
+  const searchShortcut = formatShortcut('Mod+F', os)
+  const createShortcut = settings.singleKeyShortcuts ? 'N' : formatShortcut('Mod+N', os)
+
   return <section className="view-stack" aria-label="Projects">
-    <div className="page-toolbar">
+    <div className="page-toolbar" data-tauri-drag-region>
       <div className="projects-toolbar-left">
+        {sidebarToggle}
         <div className="page-title">
-          <h1>Projects</h1>
+          <h1>{filter === 'archived' ? 'Archived' : 'Projects'}</h1>
           <span className="count-label" title={countTitle}>{countText}</span>
         </div>
         <div className="tree-controls" role="group" aria-label="Tree expansion controls">
@@ -369,8 +419,8 @@ export function ProjectView({
                 setSearchQuery('')
               }
             }}
-            placeholder="Search projects… (⌘K)"
-            aria-label="Search projects"
+            placeholder={`Find projects… (${searchShortcut})`}
+            aria-label="Find projects"
           />
           {searchQuery && <button
             type="button"
@@ -380,24 +430,17 @@ export function ProjectView({
           ><CloseIcon size={12} /></button>}
         </div>
 
-        <form className="create-bar" onSubmit={(event) => { event.preventDefault(); void createRoot() }}>
-          <input
-            ref={createInputRef}
-            className="create-input"
-            value={newTitle}
-            readOnly={creatingRoot || loading}
-            aria-busy={creatingRoot || loading}
-            onChange={(event) => setNewTitle(event.target.value)}
-            onKeyDown={(event) => { if (event.key === 'Escape') setNewTitle('') }}
-            placeholder="New project… (N)"
-            aria-label="New top-level project"
-          />
-          <Tooltip content={newTitle.trim() ? 'Create top-level project' : 'Focus quick-add input'} shortcut={settings.singleKeyShortcuts ? 'N' : '⌘/Ctrl+N'} disabled={creatingRoot || loading}>
-            <button type="submit" className="primary-button" disabled={creatingRoot || loading}>
-              <PlusIcon size={14} /><span>{creatingRoot ? 'Adding…' : 'New Project'}</span>
-            </button>
-          </Tooltip>
-        </form>
+        <Tooltip content="Create top-level project" shortcut={createShortcut} disabled={creatingRoot || loading}>
+          <button
+            type="button"
+            className="primary-button"
+            disabled={creatingRoot || loading}
+            aria-expanded={createOpen}
+            onClick={() => setCreateOpen((open) => !open)}
+          >
+            <PlusIcon size={14} /><span>New Project</span>
+          </button>
+        </Tooltip>
       </div>
     </div>
 
@@ -472,10 +515,41 @@ export function ProjectView({
       >View Archived</button>
     </div>}
 
-    <div className={`project-list card ${dragState ? 'is-reordering' : ''}`} aria-busy={loading}>
+    <div className={`project-list ${dragState ? 'is-reordering' : ''}`} aria-busy={loading}>
+      {createOpen && <form className="create-bar" onSubmit={(event) => { event.preventDefault(); void createRoot() }}>
+        <input
+          ref={createInputRef}
+          className="create-input"
+          value={newTitle}
+          readOnly={creatingRoot || loading}
+          aria-busy={creatingRoot || loading}
+          onChange={(event) => setNewTitle(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === 'Escape') {
+              event.preventDefault()
+              setNewTitle('')
+              setCreateOpen(false)
+            }
+          }}
+          placeholder="New top-level project name… Enter to add, Esc to close"
+          aria-label="New top-level project"
+        />
+        <button type="submit" className="primary-button btn-sm" disabled={creatingRoot || loading || !newTitle.trim()}>
+          <PlusIcon size={13} /><span>{creatingRoot ? 'Adding…' : 'Add Project'}</span>
+        </button>
+        <button
+          type="button"
+          className="icon-button"
+          aria-label="Close new project input"
+          onClick={() => { setNewTitle(''); setCreateOpen(false) }}
+        ><CloseIcon size={14} /></button>
+      </form>}
       {loading ? <div className="loading-state">Loading projects…</div> : projects.length === 0 ? <EmptyState
         title="No projects yet."
-        description="Create your first project and start tracking progress."
+        description="Create your first project to start tracking daily progress."
+        action={!createOpen ? <button type="button" className="primary-button btn-sm" onClick={() => setCreateOpen(true)}>
+          <PlusIcon size={13} /><span>New Project</span>
+        </button> : undefined}
       /> : !filtered.isFiltered && filtered.nonArchivedCount === 0 && filtered.archivedCount > 0 ? <EmptyState
         title="All projects are archived."
         description="Your completed projects are safely stored in Archived with full Calendar history."
@@ -676,7 +750,7 @@ function TodayFilterMenu({
           close(true)
         }}
       >
-        <span>Clear Today filter</span>
+        <span>Clear Today Filter</span>
       </button>}
     </div>, document.body)}
   </>

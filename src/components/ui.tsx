@@ -16,7 +16,9 @@ import { DateField } from './DateField'
 
 export interface NoticeAction {
   label: string
-  onClick: () => void
+  onClick: () => void | Promise<void>
+  undoTitle?: string
+  redo?: () => void | Promise<void>
 }
 
 export interface NoticeConfig {
@@ -526,13 +528,13 @@ export function FormDialog({ title, label, initialValue, kind = 'text', options 
   </Modal>
 }
 
-export function ConfirmDialog({ title, description, confirmLabel, onConfirm, onClose, disabled = false, children }: { title: string; description: ReactNode; confirmLabel: string; onConfirm: () => Promise<ActionResult>; onClose: () => void; disabled?: boolean; children?: ReactNode }) {
+export function ConfirmDialog({ title, description, confirmLabel, onConfirm, onClose, disabled = false, tone = 'danger', children }: { title: string; description: ReactNode; confirmLabel: string; onConfirm: () => Promise<ActionResult>; onClose: () => void; disabled?: boolean; tone?: 'danger' | 'primary'; children?: ReactNode }) {
   const { submitting, error, submit } = useDialogSubmit(onClose)
   return <Modal title={title} description={description} onClose={onClose} busy={submitting}>
     <form onSubmit={(event) => { event.preventDefault(); if (!disabled) void submit(onConfirm) }}>
       {children}
       {error && <p className="form-error" role="alert">{error}</p>}
-      <div className="dialog-actions"><button type="button" className="secondary-button" data-autofocus disabled={submitting} onClick={onClose}>Cancel</button><button type="submit" className="danger-button" disabled={submitting || disabled}>{submitting ? 'Working…' : confirmLabel}</button></div>
+      <div className="dialog-actions"><button type="button" className="secondary-button" data-autofocus disabled={submitting} onClick={onClose}>Cancel</button><button type="submit" className={tone === 'primary' ? 'primary-button' : 'danger-button'} disabled={submitting || disabled}>{submitting ? 'Working…' : confirmLabel}</button></div>
     </form>
   </Modal>
 }

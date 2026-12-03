@@ -1,10 +1,12 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod db;
+mod menu;
 mod models;
 
 use db::{clock_context_for, DbHandle};
 pub use db::{create_demo_database_file, DemoSeedSummary};
+use menu::{build_app_menu, focus_main_window, MenuState};
 pub use models::{ApiError, ErrorCode};
 use models::{
     AppSettings, AppSettingsPatch, BackupSnapshotDto, CarryOverResultDto, ClockContext,
@@ -15,16 +17,119 @@ use models::{
     WeekStartDay,
 };
 use rusqlite::Connection;
+use serde::Serialize;
 use std::ffi::OsString;
 use std::path::PathBuf;
 use std::process::Command;
-use std::sync::atomic::{AtomicBool, Ordering};
-use tauri::{Manager, RunEvent, WindowEvent};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use tauri::{Emitter, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 
 pub struct AppState {
     pub db: Result<DbHandle, ApiError>,
     pub db_path: Option<PathBuf>,
     closing: AtomicBool,
+    zoom_percent: AtomicU32,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DesktopPlatformInfo {
+    pub os: &'static str,
+    pub reduce_transparency: bool,
+    pub vibrancy_active: bool,
+}
+
+fn current_os_name() -> &'static str {
+    #[cfg(target_os = "macos")]
+    {
+        "macos"
+    }
+    #[cfg(target_os = "windows")]
+    {
+        "windows"
+    }
+    #[cfg(target_os = "linux")]
+    {
+        "linux"
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
+    {
+        "web"
+    }
+}
+
+fn read_system_reduce_transparency() -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        Command::new("defaults")
+            .args(["read", "com.apple.universalaccess", "reduceTransparency"])
+            .output()
+            .ok()
+            .filter(|out| out.status.success())
+            .map(|out| String::from_utf8_lossy(&out.stdout).trim() == "1")
+            .unwrap_or(false)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        false
+    }
+}
+
+fn emit_data_changed(app: &tauri::AppHandle, scope: &str) {
+    let _ = app.emit("app-data-changed", scope);
+}
+
+fn apply_zoom_action(app: &tauri::AppHandle, state: &AppState, action: &str) -> f64 {
+    let current = state.zoom_percent.load(Ordering::SeqCst);
+    let next = match action {
+        "in" => (current + 10).min(200),
+        "out" => current.saturating_sub(10).max(80),
+        "reset" => 100,
+        _ => current,
+    };
+    state.zoom_percent.store(next, Ordering::SeqCst);
+    let factor = f64::from(next) / 100.0;
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.set_zoom(factor);
+    }
+    factor
+}
+
+fn open_or_focus_settings_window(
+    app: &tauri::AppHandle,
+    section: Option<&str>,
+) -> Result<(), ApiError> {
+    if let Some(window) = app.get_webview_window("settings") {
+        let _ = window.show();
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+        if let Some(sec) = section {
+            let _ = window.emit("settings-navigate", sec);
+        }
+        return Ok(());
+    }
+
+    let url = match section {
+        Some(sec) if !sec.is_empty() => format!("index.html?window=settings&section={sec}"),
+        _ => "index.html?window=settings".to_string(),
+    };
+
+    let builder = WebviewWindowBuilder::new(app, "settings", WebviewUrl::App(url.into()))
+        .title("BranchTrace Settings")
+        .inner_size(760.0, 600.0)
+        .min_inner_size(580.0, 460.0)
+        .resizable(true)
+        .minimizable(false)
+        .maximizable(false)
+        .center();
+
+    builder.build().map_err(|error| {
+        ApiError::new(
+            ErrorCode::DbError,
+            format!("Unable to open Settings window: {error}"),
+        )
+    })?;
+    Ok(())
 }
 
 impl AppState {
@@ -271,13 +376,16 @@ async fn preview_auto_archive_completed(
 
 #[tauri::command]
 async fn archive_expired_completed_projects(
+    app: tauri::AppHandle,
     state: tauri::State<'_, AppState>,
     retention_days: i64,
 ) -> Result<CompletedArchiveResultDto, ApiError> {
-    call_db(&state, move |conn| {
+    let result = call_db(&state, move |conn| {
         db::projects::archive_expired_completed_projects(conn, retention_days)
     })
-    .await
+    .await?;
+    emit_data_changed(&app, "projects");
+    Ok(result)
 }
 
 #[tauri::command]
@@ -569,13 +677,16 @@ async fn preview_expired_trash(
 
 #[tauri::command]
 async fn purge_expired_trash(
+    app: tauri::AppHandle,
     state: tauri::State<'_, AppState>,
     retention_days: i64,
 ) -> Result<TrashPurgeResultDto, ApiError> {
-    call_db(&state, move |conn| {
+    let result = call_db(&state, move |conn| {
         db::trash::purge_expired_trash(conn, retention_days)
     })
-    .await
+    .await?;
+    emit_data_changed(&app, "trash");
+    Ok(result)
 }
 
 #[tauri::command]
@@ -585,29 +696,47 @@ async fn get_app_settings(state: tauri::State<'_, AppState>) -> Result<AppSettin
 
 #[tauri::command]
 async fn set_theme_mode(
+    app: tauri::AppHandle,
     state: tauri::State<'_, AppState>,
     mode: String,
 ) -> Result<AppSettings, ApiError> {
-    call_db(&state, move |conn| {
+    let result = call_db(&state, move |conn| {
         db::settings::set_theme_mode(conn, &mode)
     })
-    .await
+    .await?;
+    emit_data_changed(&app, "settings");
+    Ok(result)
 }
 
 #[tauri::command]
 async fn update_app_settings(
+    app: tauri::AppHandle,
     state: tauri::State<'_, AppState>,
     patch: AppSettingsPatch,
 ) -> Result<AppSettings, ApiError> {
-    call_db(&state, move |conn| {
+    let scope = if patch.time_zone.is_some() {
+        "all"
+    } else if patch.week_start_day.is_some() {
+        "calendar-prefs"
+    } else {
+        "settings"
+    };
+    let result = call_db(&state, move |conn| {
         db::settings::update_app_settings(conn, patch)
     })
-    .await
+    .await?;
+    emit_data_changed(&app, scope);
+    Ok(result)
 }
 
 #[tauri::command]
-async fn reset_app_settings(state: tauri::State<'_, AppState>) -> Result<AppSettings, ApiError> {
-    call_db(&state, |conn| db::settings::reset_app_settings(conn)).await
+async fn reset_app_settings(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+) -> Result<AppSettings, ApiError> {
+    let result = call_db(&state, |conn| db::settings::reset_app_settings(conn)).await?;
+    emit_data_changed(&app, "all");
+    Ok(result)
 }
 
 #[tauri::command]
@@ -701,20 +830,67 @@ async fn export_json_backup(
 
 #[tauri::command]
 async fn import_json_backup(
+    app: tauri::AppHandle,
     state: tauri::State<'_, AppState>,
     snapshot: BackupSnapshotDto,
 ) -> Result<ImportBackupResultDto, ApiError> {
     let db_path = state.db_path.clone();
-    call_db(&state, move |conn| {
+    let result = call_db(&state, move |conn| {
         db::backup::import_json_backup(conn, db_path.as_deref(), snapshot)
     })
-    .await
+    .await?;
+    emit_data_changed(&app, "all");
+    Ok(result)
+}
+
+#[tauri::command]
+fn open_settings_window(app: tauri::AppHandle, section: Option<String>) -> Result<(), ApiError> {
+    open_or_focus_settings_window(&app, section.as_deref())
+}
+
+#[tauri::command]
+fn set_window_title(window: tauri::WebviewWindow, title: String) {
+    let _ = window.set_title(&title);
+}
+
+#[tauri::command]
+fn sync_menu_state(
+    app: tauri::AppHandle,
+    undo_label: Option<String>,
+    redo_label: Option<String>,
+    sidebar_visible: bool,
+) {
+    if let Some(menu_state) = app.try_state::<MenuState>() {
+        menu_state.sync(
+            undo_label.as_deref(),
+            redo_label.as_deref(),
+            sidebar_visible,
+        );
+    }
+}
+
+#[tauri::command]
+fn adjust_zoom(app: tauri::AppHandle, state: tauri::State<'_, AppState>, action: String) -> f64 {
+    apply_zoom_action(&app, &state, &action)
+}
+
+#[tauri::command]
+fn get_desktop_platform_info() -> DesktopPlatformInfo {
+    let reduce_transparency = read_system_reduce_transparency();
+    DesktopPlatformInfo {
+        os: current_os_name(),
+        reduce_transparency,
+        vibrancy_active: cfg!(target_os = "macos") && !reduce_transparency,
+    }
 }
 
 #[tauri::command]
 fn relaunch_app(app: tauri::AppHandle, state: tauri::State<'_, AppState>) {
     if state.closing.swap(true, Ordering::SeqCst) {
         return;
+    }
+    if let Some(window) = app.get_webview_window("settings") {
+        let _ = window.hide();
     }
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.hide();
@@ -848,11 +1024,65 @@ pub fn run() {
                 db,
                 db_path,
                 closing: AtomicBool::new(false),
+                zoom_percent: AtomicU32::new(100),
             });
+
+            if let Ok((app_menu, menu_state)) = build_app_menu(app.handle()) {
+                let _ = app.set_menu(app_menu);
+                app.manage(menu_state);
+            }
+
+            #[cfg(target_os = "macos")]
+            if !read_system_reduce_transparency() {
+                if let Some(main_window) = app.get_webview_window("main") {
+                    use tauri::window::{Effect, EffectState, EffectsBuilder};
+                    let effects = EffectsBuilder::new()
+                        .effect(Effect::Sidebar)
+                        .state(EffectState::FollowsWindowActiveState)
+                        .build();
+                    let _ = main_window.set_effects(effects);
+                }
+            }
+
             Ok(())
+        })
+        .on_menu_event(|app, event| {
+            let id = event.id().as_ref();
+            match id {
+                "menu:settings" => {
+                    let _ = open_or_focus_settings_window(app, None);
+                }
+                "menu:check-updates" => {
+                    let _ = open_or_focus_settings_window(app, Some("updates"));
+                }
+                "menu:zoom-in" => {
+                    if let Some(state) = app.try_state::<AppState>() {
+                        apply_zoom_action(app, &state, "in");
+                    }
+                }
+                "menu:zoom-out" => {
+                    if let Some(state) = app.try_state::<AppState>() {
+                        apply_zoom_action(app, &state, "out");
+                    }
+                }
+                "menu:zoom-reset" => {
+                    if let Some(state) = app.try_state::<AppState>() {
+                        apply_zoom_action(app, &state, "reset");
+                    }
+                }
+                _ => {
+                    focus_main_window(app);
+                    if let Some(main_window) = app.get_webview_window("main") {
+                        let _ = main_window.emit("menu-action", id);
+                    }
+                }
+            }
         })
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
+                if window.label() != "main" {
+                    return;
+                }
                 api.prevent_close();
                 let app_handle = window.app_handle().clone();
                 let should_shutdown = app_handle
@@ -861,6 +1091,9 @@ pub fn run() {
                     .unwrap_or(true);
                 if !should_shutdown {
                     return;
+                }
+                if let Some(settings_window) = app_handle.get_webview_window("settings") {
+                    let _ = settings_window.close();
                 }
                 let _ = window.hide();
                 std::thread::spawn(move || {
@@ -926,7 +1159,12 @@ pub fn run() {
             create_sqlite_backup,
             export_json_backup,
             import_json_backup,
-            relaunch_app
+            relaunch_app,
+            open_settings_window,
+            set_window_title,
+            sync_menu_state,
+            adjust_zoom,
+            get_desktop_platform_info
         ])
         .build(tauri::generate_context!())
         .expect("Failed to start BranchTrace");

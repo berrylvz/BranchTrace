@@ -100,7 +100,7 @@ export function OverdueRemindersBanner({
             ? `Show all ${overdueCount} overdue reminders`
             : `Show ${layout.hiddenCount} more overdue ${layout.hiddenCount === 1 ? 'reminder' : 'reminders'}`}
         >
-          {visibleOverdue.length === 0 ? 'Show all' : `+${layout.hiddenCount} more`}
+          {visibleOverdue.length === 0 ? 'Show All' : `+${layout.hiddenCount} more`}
         </button>}
       </div>}
       {expanded && <button type="button" className="overdue-more-btn solo" onClick={() => setExpanded(false)}>Collapse</button>}

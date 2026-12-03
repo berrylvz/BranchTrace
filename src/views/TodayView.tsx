@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
-import type { FormEvent } from 'react'
+import type { FormEvent, ReactNode } from 'react'
 import { api } from '../api'
 import { MonthReminderRow } from '../components/DayDetailPanel'
 import {
@@ -20,6 +20,8 @@ import { STATUS_TEXT } from '../constants'
 import type { DropPosition } from '../constants'
 import { DAILY_PLAN_FOCUS_LIMIT, derivePlanItemState, summarizePlan } from '../daily-plan'
 import { useGlobalShortcut, usePeriodNavigationShortcuts } from '../hooks/useGlobalShortcut'
+import { formatShortcut } from '../platform'
+import type { DesktopOs } from '../platform'
 import { computeGroupedReorderedIds } from '../project-tree'
 import { PLAN_KEYS, PROJECT_KEYS, REMINDER_KEYS } from '../query-keys'
 import { formatProjectParentSummary } from '../range-summary'
@@ -35,6 +37,8 @@ export function TodayView({
   loading,
   pendingKey,
   focusReminderTick,
+  os,
+  sidebarToggle,
   onDateChange,
   onOpenProjectDetail,
   onAction,
@@ -46,6 +50,8 @@ export function TodayView({
   loading: boolean
   pendingKey: string | null
   focusReminderTick: number
+  os: DesktopOs
+  sidebarToggle?: ReactNode
   onDateChange: (nextDate: ISODate) => void
   onOpenProjectDetail: (projectId: string) => void
   onAction: ActionRunner
@@ -235,9 +241,15 @@ export function TodayView({
         message: `Added "${item.title}" to plan`,
         action: {
           label: 'Undo',
+          undoTitle: 'Add to Plan',
           onClick: () => void onAction(
             () => api.removeProjectFromPlan(date, item.projectId),
             'Removed from plan',
+            { key: 'undo', invalidate: PLAN_KEYS },
+          ),
+          redo: () => void onAction(
+            () => api.addProjectsToPlan(date, [item.projectId]),
+            `Re-added "${item.title}" to plan`,
             { key: 'undo', invalidate: PLAN_KEYS },
           ),
         },
@@ -247,9 +259,10 @@ export function TodayView({
   }
 
   return <section className="view-stack today-view" aria-label="Daily Plan">
-    <div className="page-toolbar">
+    <div className="page-toolbar" data-tauri-drag-region>
       <div className="today-toolbar-left">
         <div className="page-title">
+          {sidebarToggle}
           <h1>{headingLabel}</h1>
           <span className="period-label">{dateSubtitle}</span>
           {isPast && <Badge tone="neutral">Read-only review</Badge>}
@@ -277,7 +290,7 @@ export function TodayView({
             </span>
           </div>
         </Tooltip>}
-        {editable && <Tooltip content="Choose active projects for this day" shortcut="P" disabled={loading}>
+        {editable && <Tooltip content="Choose active projects for this day" shortcut={settings.singleKeyShortcuts ? 'P' : undefined} disabled={loading}>
           <button
             type="button"
             className="primary-button"
@@ -407,7 +420,7 @@ export function TodayView({
                     onClick={() => addUnplannedToPlan(item)}
                   >
                     <PlusIcon size={12} />
-                    <span>{addPending ? 'Adding…' : 'Add to plan'}</span>
+                    <span>{addPending ? 'Adding…' : 'Add to Plan'}</span>
                   </button>
                 </Tooltip>}
               </div>
@@ -435,7 +448,7 @@ export function TodayView({
                 aria-busy={addingReminder}
                 onChange={(event) => { setNewReminderTitle(event.target.value); if (reminderError) setReminderError(null) }}
                 onKeyDown={(event) => { if (event.key === 'Escape') { setNewReminderTitle(''); setReminderError(null) } }}
-                placeholder={`Add reminder for ${isToday ? 'today' : formatFullDate(date, settings.dateFormat)}… (N)`}
+                placeholder={`Add reminder for ${isToday ? 'today' : formatFullDate(date, settings.dateFormat)}… (${settings.singleKeyShortcuts ? 'N' : formatShortcut('Mod+N', os)})`}
                 aria-label="New reminder for this day"
               />
               <button type="submit" className="secondary-button btn-sm" disabled={addingReminder || !newReminderTitle.trim()}>
@@ -451,7 +464,7 @@ export function TodayView({
           /> : <div className="today-reminder-list">
             {[
               { label: 'Pending', items: pendingReminders, overdue: overdueReminders },
-              { label: 'Completed and canceled', items: finishedReminders, overdue: [] },
+              { label: 'Completed & Canceled', items: finishedReminders, overdue: [] },
             ].filter(({ items, overdue }) => items.length > 0 || overdue.length > 0).map(({ label, items, overdue }) => {
               const groupIds = items.filter((item) => item.displayType === 'planned').map((item) => item.reminder.id)
               return <section key={label} aria-label={`${label} reminders`} className="today-reminder-section">
@@ -538,6 +551,7 @@ function PlanItemRow({
         message: nextPresent ? 'Progress logged' : 'Today\'s progress removed',
         action: {
           label: 'Undo',
+          undoTitle: nextPresent ? 'Log Progress' : 'Remove Progress',
           onClick: () => void onAction(
             () => api.setProjectProgress(updated.id, today, !nextPresent, updated.version),
             nextPresent ? 'Progress undone' : 'Progress restored',
@@ -556,9 +570,15 @@ function PlanItemRow({
         message: 'Removed from daily plan',
         action: project.status === 'active' ? {
           label: 'Undo',
+          undoTitle: 'Remove from Plan',
           onClick: () => void onAction(
             () => api.addProjectsToPlan(date, [project.projectId]),
             'Restored to daily plan',
+            { key: 'undo', invalidate: PLAN_KEYS },
+          ),
+          redo: () => void onAction(
+            () => api.removeProjectFromPlan(date, project.projectId),
+            'Removed from daily plan',
             { key: 'undo', invalidate: PLAN_KEYS },
           ),
         } : undefined,
@@ -608,9 +628,11 @@ function PlanItemRow({
     <span className={`plan-state-indicator state-${state}`} aria-hidden="true">
       {state === 'achieved'
         ? <CheckIcon size={11} strokeWidth={2.5} />
-        : state === 'closed'
-          ? <StatusIcon status={project.status} size="sm" />
-          : null}
+        : state === 'missed'
+          ? <CloseIcon size={10} strokeWidth={2.5} />
+          : state === 'closed'
+            ? <StatusIcon status={project.status} size="sm" />
+            : null}
     </span>
 
     <button

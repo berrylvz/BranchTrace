@@ -1,5 +1,7 @@
-import { useEffect } from 'react'
-import { APP_SHORTCUTS } from '../shortcuts'
+import { useEffect, useMemo } from 'react'
+import { detectPlatformOs } from '../platform'
+import type { DesktopOs } from '../platform'
+import { getAppShortcuts } from '../shortcuts'
 import type { ShortcutItem } from '../shortcuts'
 import { KeyboardIcon } from './icons'
 import { Modal } from './ui'
@@ -8,11 +10,16 @@ const CATEGORIES: readonly ShortcutItem['category'][] = ['Navigation', 'Actions'
 
 export function ShortcutsModal({
   singleKeyEnabled,
+  os,
   onClose,
 }: {
   singleKeyEnabled: boolean
+  os?: DesktopOs
   onClose: () => void
 }) {
+  const effectiveOs = os ?? detectPlatformOs()
+  const shortcuts = useMemo(() => getAppShortcuts(effectiveOs), [effectiveOs])
+
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === '?' && !event.ctrlKey && !event.metaKey && !event.altKey) {
@@ -34,7 +41,7 @@ export function ShortcutsModal({
   >
     <div className="shortcuts-modal-groups">
       {CATEGORIES.map((category) => {
-        const items = APP_SHORTCUTS.filter((item) => item.category === category)
+        const items = shortcuts.filter((item) => item.category === category)
         return <section key={category} className="shortcuts-modal-group" aria-label={category}>
           <h3 className="shortcuts-modal-heading">{category}</h3>
           <div className="shortcut-list">

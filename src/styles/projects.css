@@ -72,16 +72,22 @@
 .search-clear-btn {
   position: absolute;
   right: 4px;
-  width: 22px;
-  height: 22px;
+  width: 24px;
+  height: 24px;
+}
+.search-clear-btn::before {
+  content: '';
+  position: absolute;
+  inset: -2px;
 }
 
 .create-bar {
   display: flex;
   align-items: center;
-  gap: 6px;
-  flex: 0 1 300px;
-  min-width: 200px;
+  gap: 8px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--color-border);
+  background: var(--color-surface-subtle);
 }
 
 .create-bar .create-input {
@@ -242,14 +248,18 @@
   gap: 4px;
 }
 
-/* Project Tree Container */
+/* Project Tree Container (Edge-to-edge macOS list surface) */
 .project-list {
   overflow-x: auto;
   flex-shrink: 0;
+  border-top: 1px solid var(--color-border);
+  border-bottom: 1px solid var(--color-border);
+  background: var(--color-surface);
+  margin-inline: calc(var(--page-pad-x) * -1);
 }
 
 .project-tree {
-  padding: 4px 0;
+  padding: 4px var(--space-3);
 }
 
 .project-row-wrap {
@@ -324,10 +334,10 @@
 .project-row-wrap.drop-after::before { display: none; }
 
 /* Tree Prefix & Guides */
-.drag-handle-placeholder { width: 18px; flex: 0 0 auto; }
+.drag-handle-placeholder { width: 20px; flex: 0 0 auto; }
 .drag-handle {
-  width: 18px;
-  height: 26px;
+  width: 20px;
+  height: 28px;
   flex: 0 0 auto;
   display: inline-grid;
   place-items: center;
@@ -448,7 +458,7 @@
   color: var(--color-text-primary);
   background: transparent;
   font-size: var(--font-size-base);
-  font-weight: 450;
+  font-weight: 500;
   transition: color var(--transition-fast);
 }
 .project-title:hover:not(:disabled) { color: var(--color-primary); }
@@ -473,7 +483,7 @@
   background: var(--color-surface-subtle);
   border: 1px solid var(--color-border-subtle);
   color: var(--color-text-muted);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-family: var(--font-mono);
   font-size: var(--font-size-2xs);
   line-height: 1.3;
   white-space: nowrap;
@@ -559,7 +569,10 @@
 .activity-timeline-grid.window-14 .activity-cell { width: 7px; height: 9px; }
 .activity-timeline-grid.window-21 .activity-cell { width: 5.5px; height: 9px; border-radius: 1.5px; }
 .activity-cell.has-progress { background: var(--heatmap-progress); }
-.activity-cell.is-completed { background: var(--heatmap-completed); }
+.activity-cell.is-completed {
+  background: var(--heatmap-completed);
+  border-radius: var(--radius-full);
+}
 .activity-cell.is-today {
   box-shadow: inset 0 0 0 1.25px var(--heatmap-today-ring);
 }
@@ -608,7 +621,7 @@
 .unarchive-quick-btn,
 .row-readonly-pill {
   min-width: 28px;
-  height: 28px;
+  min-height: 28px;
   padding: 0 7px;
   display: inline-flex;
   align-items: center;

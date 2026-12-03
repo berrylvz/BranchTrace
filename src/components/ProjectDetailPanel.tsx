@@ -141,6 +141,7 @@ export function ProjectDetailPanel({
                   message: detail.progressedToday ? 'Today\'s progress removed' : 'Progress logged',
                   action: {
                     label: 'Undo',
+                    undoTitle: detail.progressedToday ? 'Remove Progress' : 'Log Progress',
                     onClick: () => void onAction(
                       () => api.setProjectProgress(updated.id, undefined, detail.progressedToday, updated.version),
                       detail.progressedToday ? 'Progress restored' : 'Progress undone',
@@ -178,6 +179,7 @@ export function ProjectDetailPanel({
                   message: 'Project completed',
                   action: {
                     label: 'Undo',
+                    undoTitle: 'Complete Project',
                     onClick: () => void onAction(() => api.restoreProject(updated.id, updated.version), 'Completion undone', { key: 'undo', invalidate: PROJECT_KEYS }),
                   },
                 }),
@@ -194,6 +196,7 @@ export function ProjectDetailPanel({
                   message: 'Project canceled',
                   action: {
                     label: 'Undo',
+                    undoTitle: 'Cancel Project',
                     onClick: () => void onAction(() => api.restoreProject(updated.id, updated.version), 'Cancellation undone', { key: 'undo', invalidate: PROJECT_KEYS }),
                   },
                 }),
@@ -219,6 +222,7 @@ export function ProjectDetailPanel({
                   message: 'Project archived',
                   action: {
                     label: 'Undo',
+                    undoTitle: 'Archive Project',
                     onClick: () => void onAction(
                       () => api.unarchiveProject(updated.id, updated.version),
                       'Archive undone',
@@ -331,6 +335,6 @@ function DetailTrashDialog({
   >
     {preview.isError
       ? <LoadError error={preview.error} retry={() => void preview.refetch()} />
-      : <p className="affected-count">{preview.isFetching ? 'Checking affected projects…' : `Affects ${affectedCount} active ${affectedCount === 1 ? 'node' : 'nodes'}`}</p>}
+      : <p className="affected-count">{preview.isFetching ? 'Checking affected projects…' : `Affects ${affectedCount} ${affectedCount === 1 ? 'project' : 'projects'}`}</p>}
   </ConfirmDialog>
 }

@@ -70,6 +70,6 @@ export function ProgressCalendarModal({
       })}
     </div>
     {error && <p className="form-error" role="alert">{error}</p>}
-    <p className="calendar-help">Click a date to log or remove progress. {project.status === 'active' ? 'Future dates cannot be logged.' : 'Terminal projects can only remove existing entries.'}</p>
+    <p className="calendar-help">Click a date to log or remove progress. {project.status === 'active' ? 'Future dates cannot be logged.' : 'Completed or canceled projects can only remove existing entries.'}</p>
   </Modal>
 }

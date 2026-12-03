@@ -25,7 +25,6 @@ import {
 } from '../ui-format'
 import {
   CheckIcon,
-  ClockAlertIcon,
   MinusIcon,
   ReminderIcon,
   TrendingUpIcon,
@@ -131,30 +130,6 @@ export function CalendarMonthGrid({
           onAction={onAction}
         />)}
       </div>
-      {presentation === 'activity' ? <footer className="calendar-legend" aria-label="Activity legend">
-        <div className="calendar-legend-items calendar-activity-legend">
-          <span>Projects progressed</span>
-          {ACTIVITY_LEVELS.map(({ label }, level) => <span className="calendar-legend-item" key={label}>
-            <span className="month-activity-swatch" data-activity-level={level} aria-hidden="true" />
-            {label}
-          </span>)}
-        </div>
-        <span>Shift+click two days for range summary</span>
-      </footer> : <footer className="calendar-legend" aria-label="Calendar legend">
-        <div className="calendar-legend-items">
-          <span className="calendar-legend-item reminder"><ReminderIcon size={11} strokeWidth={2} />Reminders</span>
-          <span className="calendar-legend-item completed"><CheckIcon size={11} strokeWidth={2.4} />Completed Projects</span>
-          <span className="calendar-legend-item progress"><TrendingUpIcon size={11} strokeWidth={2.1} />Project Progress</span>
-          <span className="calendar-legend-item overdue"><ClockAlertIcon size={11} strokeWidth={2} />Overdue Reminders</span>
-        </div>
-        <span>
-          {displayMode === 'both'
-            ? 'Shift+click two days for range summary · Showing planned & actual dates'
-            : displayMode === 'planned'
-              ? 'Shift+click two days for range summary · Showing scheduled dates only'
-              : 'Showing actual completions only · Switch to Planned/Both for active reminders'}
-        </span>
-      </footer>}
     </div>}
   </div>
 }

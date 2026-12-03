@@ -116,8 +116,8 @@
 .search-input,
 .create-input {
   min-width: 0;
-  height: var(--control-height);
-  padding: 0 11px;
+  min-height: var(--control-height);
+  padding: 5px 11px;
   border: 1px solid var(--color-border);
   border-radius: var(--radius-md);
   color: var(--color-text-primary);
@@ -242,7 +242,7 @@
 }
 .date-navigator button {
   min-width: 30px;
-  height: var(--control-height);
+  min-height: var(--control-height);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -272,7 +272,7 @@
 .side-panel-backdrop {
   display: none;
   position: fixed;
-  inset: var(--topbar-height) 0 0 0;
+  inset: 0;
   z-index: 34;
   background: var(--backdrop);
   animation: backdrop-in var(--transition-fast);
@@ -290,18 +290,18 @@
   border-left: 1px solid var(--color-border);
   background: var(--color-surface);
   min-height: 0;
-  max-height: calc(100dvh - var(--topbar-height));
+  height: 100%;
+  max-height: 100dvh;
   position: sticky;
-  top: var(--topbar-height);
-  align-self: flex-start;
-  height: calc(100dvh - var(--topbar-height));
+  top: 0;
+  align-self: stretch;
   z-index: 35;
   animation: panel-slide-in var(--transition-normal);
 }
 
 .side-panel.is-overlay {
   position: fixed;
-  top: var(--topbar-height);
+  top: 0;
   right: 0;
   bottom: 0;
   height: auto;
@@ -313,7 +313,7 @@
 @media (max-width: 1199px) {
   .side-panel {
     position: fixed;
-    top: var(--topbar-height);
+    top: 0;
     right: 0;
     bottom: 0;
     height: auto;
@@ -365,11 +365,11 @@
   gap: 16px;
 }
 
-/* ActionMenu / Context Menu */
+/* ActionMenu / Context Menu (Functional floating layer) */
 .action-menu {
   position: fixed;
   z-index: 65;
-  min-width: 180px;
+  min-width: 184px;
   max-width: calc(100vw - 16px);
   max-height: calc(100dvh - 16px);
   overflow-y: auto;
@@ -377,7 +377,9 @@
   border: 1px solid var(--color-border-strong);
   border-radius: var(--radius-lg);
   color: var(--color-text-primary);
-  background: var(--color-surface-elevated);
+  background: var(--color-popover-glass);
+  -webkit-backdrop-filter: blur(20px) saturate(1.35);
+  backdrop-filter: blur(20px) saturate(1.35);
   box-shadow: var(--shadow-floating);
   animation: menu-in var(--transition-fast);
 }
@@ -505,7 +507,7 @@ select.form-input { text-overflow: ellipsis; }
 
 .notice {
   position: fixed;
-  bottom: 20px;
+  top: 56px;
   right: 20px;
   z-index: 70;
   max-width: min(420px, calc(100vw - 32px));
@@ -516,7 +518,9 @@ select.form-input { text-overflow: ellipsis; }
   border: 1px solid var(--color-border-strong);
   border-radius: var(--radius-lg);
   color: var(--color-text-primary);
-  background: var(--color-surface-elevated);
+  background: var(--color-popover-glass);
+  -webkit-backdrop-filter: blur(18px) saturate(1.3);
+  backdrop-filter: blur(18px) saturate(1.3);
   font-size: var(--font-size-md);
   overflow-wrap: anywhere;
   box-shadow: var(--shadow-floating);
@@ -524,7 +528,7 @@ select.form-input { text-overflow: ellipsis; }
 }
 .notice-error { color: var(--color-danger); border-color: var(--color-danger-border); }
 .notice-action { font-weight: 600; flex-shrink: 0; }
-.notice .icon-button { width: 24px; height: 24px; }
+.notice .icon-button { width: 28px; height: 28px; }
 
 /* Shared Inline Rename / Error Controls */
 .inline-rename-form { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; padding: 2px 0; }
@@ -532,8 +536,8 @@ select.form-input { text-overflow: ellipsis; }
 .inline-edit-input {
   flex: 1;
   min-width: 0;
-  height: 28px;
-  padding: 2px 8px;
+  min-height: 28px;
+  padding: 3px 8px;
   border: 1.5px solid var(--color-primary);
   border-radius: var(--radius-md);
   color: var(--color-text-primary);
@@ -542,11 +546,21 @@ select.form-input { text-overflow: ellipsis; }
   box-shadow: 0 0 0 3px var(--color-primary-ring);
   outline: none;
 }
-.inline-edit-input.compact { height: 25px; padding: 2px 7px; font-size: var(--font-size-sm); }
-.inline-confirm-btn { color: var(--color-primary); width: 26px; height: 26px; }
+.inline-edit-input.compact { min-height: 26px; padding: 2px 7px; font-size: var(--font-size-sm); }
+.inline-confirm-btn { color: var(--color-primary); width: 28px; height: 28px; }
 .inline-confirm-btn:hover:not(:disabled) { background: var(--color-primary-soft); }
-.inline-cancel-btn { width: 26px; height: 26px; }
-.inline-confirm-btn.compact, .inline-cancel-btn.compact { width: 22px; height: 22px; }
+.inline-cancel-btn { width: 28px; height: 28px; }
+.inline-confirm-btn.compact, .inline-cancel-btn.compact {
+  position: relative;
+  width: 24px;
+  height: 24px;
+}
+.inline-confirm-btn.compact::before,
+.inline-cancel-btn.compact::before {
+  content: '';
+  position: absolute;
+  inset: -2px;
+}
 .inline-error { color: var(--color-danger); font-size: var(--font-size-xs); line-height: 1.35; }
 
 /* Tooltip */
@@ -695,7 +709,9 @@ select.form-input { text-overflow: ellipsis; }
   padding: 10px;
   border: 1px solid var(--color-border-strong);
   border-radius: var(--radius-lg);
-  background: var(--color-surface-elevated);
+  background: var(--color-popover-glass);
+  -webkit-backdrop-filter: blur(20px) saturate(1.35);
+  backdrop-filter: blur(20px) saturate(1.35);
   color: var(--color-text-primary);
   box-shadow: var(--shadow-floating);
   animation: menu-in var(--transition-fast);
@@ -713,8 +729,8 @@ select.form-input { text-overflow: ellipsis; }
   color: var(--color-text-primary);
 }
 .date-field-nav {
-  width: 26px;
-  height: 26px;
+  width: 28px;
+  height: 28px;
 }
 .date-field-weekdays,
 .date-field-grid {

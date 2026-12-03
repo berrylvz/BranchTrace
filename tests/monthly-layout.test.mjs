@@ -32,6 +32,13 @@ test('computeMonthCellMetrics selects responsive density tiers and width flags',
   const minWindow = computeMonthCellMetrics(121, 70)
   assert.equal(minWindow.density, 'compact')
   assert.equal(minWindow.showDateHint, false)
+
+  // Apple HIG macOS minimum pointer control floor (>= 20px) across all density tiers
+  for (const metrics of [wideTall, laptop, minWindow]) {
+    assert.ok(metrics.headerHeight >= 20, `expected headerHeight >= 20 for ${metrics.density}`)
+    assert.ok(metrics.itemHeight >= 20, `expected itemHeight >= 20 for ${metrics.density}`)
+    assert.ok(metrics.moreHeight >= 20, `expected moreHeight >= 20 for ${metrics.density}`)
+  }
 })
 
 test('computeCellItemVisibility fits mixed items without overflow and reserves room for +n', () => {
@@ -58,22 +65,22 @@ test('computeCellItemVisibility fits mixed items without overflow and reserves r
 })
 
 test('computeCellItemVisibility adapts on compact, short, and ultra-short viewports', () => {
-  // 900x620 with 6-row month (~71px cell height): innerHeight=61, avail=40 -> fits 2 items or 1 item + +n
-  const metrics = computeMonthCellMetrics(121, 71)
-  assert.deepEqual(computeCellItemVisibility(2, 71, metrics), {
+  // Compact cell (~76px cell height): innerHeight=66, avail=44 -> fits 2 items or 1 item + +n
+  const metrics = computeMonthCellMetrics(121, 76)
+  assert.deepEqual(computeCellItemVisibility(2, 76, metrics), {
     visibleCount: 2,
     hiddenCount: 0,
     showMoreRow: false,
     showHeaderOverflow: false,
   })
-  assert.deepEqual(computeCellItemVisibility(4, 71, metrics), {
+  assert.deepEqual(computeCellItemVisibility(4, 76, metrics), {
     visibleCount: 1,
     hiddenCount: 3,
     showMoreRow: true,
     showHeaderOverflow: false,
   })
 
-  // Short cell (~58px): innerHeight=48, avail=27 -> fits 1 item alone, or 0 items + +5 row on overflow
+  // Short cell (~58px): innerHeight=48, avail=26 -> fits 1 item alone, or 0 items + +5 row on overflow
   const shortMetrics = computeMonthCellMetrics(121, 58)
   assert.deepEqual(computeCellItemVisibility(1, 58, shortMetrics), {
     visibleCount: 1,
@@ -88,7 +95,7 @@ test('computeCellItemVisibility adapts on compact, short, and ultra-short viewpo
     showHeaderOverflow: false,
   })
 
-  // Ultra-short extreme viewport (~46px cell): innerHeight=36, avail=15 < 16 -> collapses into header badge
+  // Ultra-short extreme viewport (~46px cell): innerHeight=36, avail=14 < 20 -> collapses into header badge
   const tinyMetrics = computeMonthCellMetrics(121, 46)
   assert.deepEqual(computeCellItemVisibility(3, 46, tinyMetrics), {
     visibleCount: 0,

@@ -13,6 +13,7 @@ html {
   font-family: var(--font-sans);
   font-synthesis: none;
   text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
 }
 
 body {
@@ -25,6 +26,10 @@ body {
   transition: background-color var(--transition-fast), color var(--transition-fast);
 }
 
+:root[data-vibrancy="on"] body {
+  background: transparent;
+}
+
 button, input, select { font: inherit; }
 button { cursor: pointer; color: inherit; -webkit-user-select: none; user-select: none; }
 button:disabled { cursor: default; opacity: .5; }
@@ -34,7 +39,7 @@ button:focus-visible,
 input:focus-visible,
 select:focus-visible,
 [tabindex]:focus-visible {
-  outline: 2px solid var(--color-primary);
+  outline: var(--focus-ring-width, 2px) solid var(--color-primary);
   outline-offset: 2px;
 }
 
@@ -42,10 +47,11 @@ input::placeholder { color: var(--color-text-muted); }
 
 h1, h2, h3, h4, p { margin: 0; }
 h1 {
+  font-family: var(--font-display);
   font-size: var(--font-size-2xl);
-  line-height: 1.3;
+  line-height: 1.28;
   font-weight: 600;
-  letter-spacing: -.015em;
+  letter-spacing: -.012em;
   color: var(--color-text-primary);
 }
 
@@ -66,7 +72,7 @@ h1 {
   to { opacity: 1; transform: translateY(0) scale(1); }
 }
 @keyframes toast-in {
-  from { opacity: 0; transform: translateY(8px); }
+  from { opacity: 0; transform: translateY(-6px); }
   to { opacity: 1; transform: translateY(0); }
 }
 @keyframes panel-slide-in {
@@ -83,10 +89,11 @@ h1 {
   to { box-shadow: 0 0 0 2px var(--color-primary-ring); }
 }
 
+/* Always respect OS prefers-reduced-motion: reduce (never allow app override to disable it) */
 @media (prefers-reduced-motion: reduce) {
-  :root:not([data-reduced-motion="off"]) *,
-  :root:not([data-reduced-motion="off"]) *::before,
-  :root:not([data-reduced-motion="off"]) *::after {
+  *,
+  *::before,
+  *::after {
     animation-duration: .01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: .01ms !important;
@@ -101,4 +108,40 @@ h1 {
   animation-iteration-count: 1 !important;
   transition-duration: .01ms !important;
   scroll-behavior: auto !important;
+}
+
+/* Unemphasized selection when desktop window is inactive (macOS window states) */
+:root.window-inactive .project-row.is-selected,
+:root.window-inactive .sidebar-nav-item.active,
+:root.window-inactive .month-cell.selected,
+:root.window-inactive .range-chart-col.is-selected,
+:root.window-inactive .timeline-day-card.selected {
+  background: var(--color-selected-unemphasized);
+  border-color: var(--color-border-strong);
+  box-shadow: none;
+}
+
+/* Disable CSS blur when Reduce Transparency or Increase Contrast is active */
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  .modal-backdrop,
+  .page-toolbar,
+  .settings-toolbar,
+  .notice,
+  .action-menu,
+  .date-field-popover,
+  .calendar-create-popover {
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+  }
+}
+
+:root[data-reduce-transparency="on"] .modal-backdrop,
+:root[data-reduce-transparency="on"] .page-toolbar,
+:root[data-reduce-transparency="on"] .settings-toolbar,
+:root[data-reduce-transparency="on"] .notice,
+:root[data-reduce-transparency="on"] .action-menu,
+:root[data-reduce-transparency="on"] .date-field-popover,
+:root[data-reduce-transparency="on"] .calendar-create-popover {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
 }

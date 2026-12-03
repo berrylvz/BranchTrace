@@ -84,9 +84,17 @@ export function TrashIcon(props: IconProps) {
 }
 
 export function SettingsIcon(props: IconProps) {
-  return <Icon {...props} viewBox="0 0 24 24" strokeWidth={2.2}>
-    <path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z" />
-    <circle cx="12" cy="12" r="3" />
+  return <Icon {...props}>
+    <circle cx="8" cy="8" r="2.25" />
+    <path d="M8 2.1v1.45M8 12.45v1.45M2.1 8h1.45M12.45 8h1.45M3.83 3.83l1.03 1.03M11.14 11.14l1.03 1.03M12.17 3.83l-1.03 1.03M4.86 11.14l-1.03 1.03" />
+    <circle cx="8" cy="8" r="4.6" strokeDasharray="1.6 1.55" />
+  </Icon>
+}
+
+export function SidebarIcon(props: IconProps) {
+  return <Icon {...props}>
+    <rect x="2" y="2.75" width="12" height="10.5" rx="1.75" />
+    <path d="M5.75 2.75v10.5" />
   </Icon>
 }
 

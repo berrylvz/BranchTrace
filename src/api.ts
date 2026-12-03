@@ -1,5 +1,7 @@
 import { invoke } from '@tauri-apps/api/core'
 import { normalizeError } from './api-error.ts'
+import { detectPlatformOs } from './platform.ts'
+import type { DesktopPlatformInfo } from './platform.ts'
 import type {
   AppSettings,
   AppSettingsPatch,
@@ -53,6 +55,7 @@ export async function call<T>(command: string, args: Record<string, unknown> = {
 }
 
 export const api = {
+  isTauri: tauriAvailable,
   getClockContext: () => call<ClockContext>('get_clock_context'),
   getProjectTree: () => call<ProjectDto[]>('get_project_tree'),
   getProjectDetail: (projectId: string) => call<ProjectDetailDto>('get_project_detail', { projectId }),
@@ -107,4 +110,58 @@ export const api = {
   createSqliteBackup: () => call<SqliteBackupResultDto>('create_sqlite_backup'),
   exportJsonBackup: () => call<BackupSnapshotDto>('export_json_backup'),
   importJsonBackup: (snapshot: BackupSnapshotDto) => call<ImportBackupResultDto>('import_json_backup', { snapshot }),
+  openSettingsWindow: async (section?: string): Promise<boolean> => {
+    if (!tauriAvailable) return false
+    try {
+      await invoke<void>('open_settings_window', { section: section ?? null })
+      return true
+    } catch {
+      return false
+    }
+  },
+  setWindowTitle: async (title: string): Promise<void> => {
+    if (typeof document !== 'undefined') {
+      document.title = title
+    }
+    if (!tauriAvailable) return
+    try {
+      await invoke<void>('set_window_title', { title })
+    } catch {
+      // Ignore outside native window.
+    }
+  },
+  syncMenuState: async (state: { undoLabel: string | null; redoLabel: string | null; sidebarVisible: boolean }): Promise<void> => {
+    if (!tauriAvailable) return
+    try {
+      await invoke<void>('sync_menu_state', state)
+    } catch {
+      // Ignore outside native desktop.
+    }
+  },
+  adjustZoom: async (action: 'in' | 'out' | 'reset'): Promise<number | null> => {
+    if (!tauriAvailable) return null
+    try {
+      return await invoke<number>('adjust_zoom', { action })
+    } catch {
+      return null
+    }
+  },
+  getDesktopPlatformInfo: async (): Promise<DesktopPlatformInfo> => {
+    if (!tauriAvailable) {
+      return {
+        os: detectPlatformOs(),
+        reduceTransparency: false,
+        vibrancyActive: false,
+      }
+    }
+    try {
+      return await invoke<DesktopPlatformInfo>('get_desktop_platform_info')
+    } catch {
+      return {
+        os: detectPlatformOs(),
+        reduceTransparency: false,
+        vibrancyActive: false,
+      }
+    }
+  },
 }

@@ -194,11 +194,9 @@ export const ProjectRow = memo(function ProjectRow({
   const [renameDraft, setRenameDraft] = useState(project.title)
   const [renameError, setRenameError] = useState<string | null>(null)
   const [contextAnchor, setContextAnchor] = useState<{ x: number; y: number } | null>(null)
-  const clickTimer = useRef<number>()
   const titleButtonRef = useRef<HTMLButtonElement>(null)
   const renameInputRef = useRef<HTMLInputElement>(null)
 
-  useEffect(() => () => window.clearTimeout(clickTimer.current), [])
   useEffect(() => {
     if (!editingTitle) return
     renameInputRef.current?.focus({ preventScroll: true })
@@ -237,7 +235,6 @@ export const ProjectRow = memo(function ProjectRow({
 
   const startRename = () => {
     if (rowBusy) return
-    window.clearTimeout(clickTimer.current)
     setRenameDraft(project.title)
     setRenameError(null)
     setEditingTitle(true)
@@ -285,6 +282,7 @@ export const ProjectRow = memo(function ProjectRow({
         message: nextPresent ? 'Progress logged' : 'Today\'s progress removed',
         action: {
           label: 'Undo',
+          undoTitle: nextPresent ? 'Log Progress' : 'Remove Progress',
           onClick: () => void onAction(
             () => api.setProjectProgress(updated.id, undefined, !nextPresent, updated.version),
             nextPresent ? 'Progress undone' : 'Progress restored',
@@ -306,11 +304,19 @@ export const ProjectRow = memo(function ProjectRow({
         message: nextPlanned ? 'Added to Today\'s plan' : 'Removed from Today\'s plan',
         action: project.status === 'active' ? {
           label: 'Undo',
+          undoTitle: nextPlanned ? 'Add to Plan' : 'Remove from Plan',
           onClick: () => void onAction(
             () => nextPlanned
               ? api.removeProjectFromPlan(plan.date, project.id)
               : api.addProjectsToPlan(plan.date, [project.id]),
             nextPlanned ? 'Removed from Today\'s plan' : 'Restored to Today\'s plan',
+            { key: 'undo', invalidate: PLAN_KEYS },
+          ),
+          redo: () => void onAction(
+            () => nextPlanned
+              ? api.addProjectsToPlan(plan.date, [project.id])
+              : api.removeProjectFromPlan(plan.date, project.id),
+            nextPlanned ? 'Added to Today\'s plan' : 'Removed from Today\'s plan',
             { key: 'undo', invalidate: PLAN_KEYS },
           ),
         } : undefined,
@@ -343,6 +349,7 @@ export const ProjectRow = memo(function ProjectRow({
               message: 'Project completed',
               action: {
                 label: 'Undo',
+                undoTitle: 'Complete Project',
                 onClick: () => void onAction(() => api.restoreProject(updated.id, updated.version), 'Completion undone', { key: 'undo', invalidate: PROJECT_KEYS }),
               },
             }),
@@ -357,6 +364,7 @@ export const ProjectRow = memo(function ProjectRow({
               message: 'Project canceled',
               action: {
                 label: 'Undo',
+                undoTitle: 'Cancel Project',
                 onClick: () => void onAction(() => api.restoreProject(updated.id, updated.version), 'Cancellation undone', { key: 'undo', invalidate: PROJECT_KEYS }),
               },
             }),
@@ -385,6 +393,7 @@ export const ProjectRow = memo(function ProjectRow({
                   message: 'Project archived',
                   action: {
                     label: 'Undo',
+                    undoTitle: 'Archive Project',
                     onClick: () => void onAction(
                       () => api.unarchiveProject(updated.id, updated.version),
                       'Archive undone',
@@ -518,11 +527,7 @@ export const ProjectRow = memo(function ProjectRow({
             className="project-title"
             title={`${project.title} (Click for details · Double-click or F2 to rename)`}
             disabled={rowBusy}
-            onClick={(event) => {
-              window.clearTimeout(clickTimer.current)
-              if (event.detail === 0) onOpenDetail(project.id)
-              else if (event.detail === 1) clickTimer.current = window.setTimeout(() => onOpenDetail(project.id), 185)
-            }}
+            onClick={() => onOpenDetail(project.id)}
             onDoubleClick={startRename}
           >{project.title}</button>
           {shortId && <span className="project-short-id tabular-nums" title={`Disambiguator for duplicate project name (ID ${project.id})`}>{shortId}</span>}
@@ -640,6 +645,6 @@ function ProjectTrashDialog({ project, onAction, onClose }: { project: ProjectDt
   const preview = useQuery({ queryKey: ['trashPreview', project.id], queryFn: () => api.previewProjectTrash(project.id), staleTime: 0, retry: false })
   const affectedCount = preview.data?.activeNodeCount ?? 0
   return <ConfirmDialog title="Move to Trash" description={<>Move "{project.title}" and its subprojects to Trash? You can restore them later.</>} confirmLabel="Move to Trash" disabled={!preview.data || preview.isFetching || preview.isError} onClose={onClose} onConfirm={() => onAction(() => api.trashProject(project.id), 'Project moved to Trash', { key: `project:${project.id}:trash`, invalidate: TRASH_KEYS })}>
-    {preview.isError ? <LoadError error={preview.error} retry={() => void preview.refetch()} /> : <p className="affected-count">{preview.isFetching ? 'Checking affected projects…' : `Affects ${affectedCount} active ${affectedCount === 1 ? 'node' : 'nodes'}`}</p>}
+    {preview.isError ? <LoadError error={preview.error} retry={() => void preview.refetch()} /> : <p className="affected-count">{preview.isFetching ? 'Checking affected projects…' : `Affects ${affectedCount} ${affectedCount === 1 ? 'project' : 'projects'}`}</p>}
   </ConfirmDialog>
 }

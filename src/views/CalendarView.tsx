@@ -6,11 +6,22 @@ import { CalendarMonthGrid } from '../components/CalendarMonthGrid'
 import { CalendarRangeSummary } from '../components/CalendarRangeSummary'
 import { DateField } from '../components/DateField'
 import { DayDetailPanel } from '../components/DayDetailPanel'
-import { CalendarDaysIcon, CalendarRangeIcon, PlusIcon } from '../components/icons'
+import {
+  CalendarDaysIcon,
+  CalendarRangeIcon,
+  CheckIcon,
+  ClockAlertIcon,
+  PlusIcon,
+  ReminderIcon,
+  SlidersIcon,
+  TrendingUpIcon,
+} from '../components/icons'
 import { OverdueRemindersBanner } from '../components/OverdueRemindersBanner'
 import { DateNavigator, SegmentedControl, Tooltip } from '../components/ui'
 import type { ActionRunner } from '../components/ui'
 import { useGlobalShortcut, usePeriodNavigationShortcuts } from '../hooks/useGlobalShortcut'
+import { formatShortcut } from '../platform'
+import type { DesktopOs } from '../platform'
 import { loadMonthPresentation, saveMonthPresentation } from '../preferences'
 import type { MonthPresentation } from '../preferences'
 import { REMINDER_KEYS } from '../query-keys'
@@ -49,6 +60,14 @@ const DISPLAY_MODE_OPTIONS: readonly { value: CalendarDisplayMode; label: string
   { value: 'actual', label: 'Actual', title: 'Show completed reminders on their actual completion date' },
 ]
 
+const ACTIVITY_LEGEND = [
+  { level: 0, label: '0' },
+  { level: 1, label: '1' },
+  { level: 2, label: '2–3' },
+  { level: 3, label: '4–6' },
+  { level: 4, label: '7+' },
+] as const
+
 export function CalendarView({
   mode,
   calendar,
@@ -60,6 +79,8 @@ export function CalendarView({
   weekStart,
   pendingKey,
   focusCreateTick,
+  os,
+  sidebarToggle,
   onModeChange,
   onMonthChange,
   onRangeChange,
@@ -76,6 +97,8 @@ export function CalendarView({
   weekStart: ISODate
   pendingKey: string | null
   focusCreateTick: number
+  os: DesktopOs
+  sidebarToggle?: ReactNode
   onModeChange: (next: CalendarMode) => void
   onMonthChange: (month: string) => void
   onRangeChange: (next: DateRangeBounds) => void
@@ -226,8 +249,9 @@ export function CalendarView({
     : formatDateRangeLabel(rangeBounds.startDate, rangeBounds.endDate, settings.dateFormat)
 
   return <section className="view-stack calendar-view" aria-label="Calendar">
-    <div className="page-toolbar calendar-toolbar">
+    <div className="page-toolbar calendar-toolbar" data-tauri-drag-region>
       <div className="page-title">
+        {sidebarToggle}
         <h1>Calendar</h1>
         <SegmentedControl
           label="Calendar view mode"
@@ -235,6 +259,9 @@ export function CalendarView({
           options={CALENDAR_MODE_OPTIONS}
           onChange={onModeChange}
         />
+      </div>
+
+      <div className="page-toolbar-center">
         {periodLabel && <span className="period-label">{periodLabel}</span>}
         <DateNavigator
           onPrev={() => stepPeriod(-1)}
@@ -249,27 +276,19 @@ export function CalendarView({
       </div>
 
       <div className="calendar-toolbar-right">
-        {mode === 'month' && <>
-          <SegmentedControl
-            label="Month presentation"
-            value={monthPresentation}
-            options={MONTH_PRESENTATION_OPTIONS}
-            onChange={handleMonthPresentationChange}
-          />
-          {monthPresentation === 'event' && <SegmentedControl
-            label="Reminder dates"
-            value={displayMode}
-            options={DISPLAY_MODE_OPTIONS}
-            onChange={handleDisplayModeChange}
-          />}
-        </>}
+        {mode === 'month' && <CalendarDisplayOptionsPopover
+          presentation={monthPresentation}
+          displayMode={displayMode}
+          onPresentationChange={handleMonthPresentationChange}
+          onDisplayModeChange={handleDisplayModeChange}
+        />}
 
         <QuickReminderPopover
           defaultDate={quickDate}
           today={effectiveToday}
           creating={creatingQuick}
           focusOpenTick={focusCreateTick}
-          shortcutHint={settings.singleKeyShortcuts ? 'N' : '⌘/Ctrl+N'}
+          shortcutHint={settings.singleKeyShortcuts ? 'N' : formatShortcut('Mod+N', os)}
           onDateChange={setQuickDate}
           onCreated={handleQuickReminderCreated}
           onAction={onAction}
@@ -515,6 +534,145 @@ function QuickReminderPopover({
           </button>
         </div>
       </form>
+    </div>, document.body)}
+  </>
+}
+
+function CalendarDisplayOptionsPopover({
+  presentation,
+  displayMode,
+  onPresentationChange,
+  onDisplayModeChange,
+}: {
+  presentation: MonthPresentation
+  displayMode: CalendarDisplayMode
+  onPresentationChange: (next: MonthPresentation) => void
+  onDisplayModeChange: (next: CalendarDisplayMode) => void
+}) {
+  const [open, setOpen] = useState(false)
+  const [position, setPosition] = useState<{ top: number; left: number } | null>(null)
+  const triggerRef = useRef<HTMLButtonElement>(null)
+  const popoverRef = useRef<HTMLDivElement>(null)
+  const id = useId()
+
+  const close = useCallback((restoreFocus = true) => {
+    setOpen(false)
+    setPosition(null)
+    if (restoreFocus) {
+      window.requestAnimationFrame(() => triggerRef.current?.focus({ preventScroll: true }))
+    }
+  }, [])
+
+  useLayoutEffect(() => {
+    if (!open || !popoverRef.current) return
+    const reposition = (event?: Event) => {
+      if (event?.target instanceof Node && popoverRef.current?.contains(event.target)) return
+      if (!triggerRef.current || !popoverRef.current) return
+      const anchor = triggerRef.current.getBoundingClientRect()
+      const bounds = popoverRef.current.getBoundingClientRect()
+      const top = anchor.bottom + bounds.height + 6 <= window.innerHeight - 8
+        ? anchor.bottom + 6
+        : Math.max(8, anchor.top - bounds.height - 6)
+      const left = Math.max(8, Math.min(anchor.right - bounds.width, window.innerWidth - bounds.width - 8))
+      setPosition((prev) => (prev && prev.top === top && prev.left === left ? prev : { top, left }))
+    }
+    reposition()
+
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target as HTMLElement | null
+      if (!target) return
+      if (popoverRef.current?.contains(target) || triggerRef.current?.contains(target)) return
+      close(false)
+    }
+    document.addEventListener('pointerdown', onPointerDown)
+    window.addEventListener('resize', reposition)
+    window.addEventListener('scroll', reposition, true)
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown)
+      window.removeEventListener('resize', reposition)
+      window.removeEventListener('scroll', reposition, true)
+    }
+  }, [open, close])
+
+  const hasCustomOptions = presentation !== 'event' || displayMode !== 'both'
+
+  return <>
+    <Tooltip content="Display options & legend" disabled={open}>
+      <button
+        ref={triggerRef}
+        id={id}
+        type="button"
+        className={`secondary-button ${open || hasCustomOptions ? 'active' : ''}`}
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        aria-controls={open ? `${id}-popover` : undefined}
+        onClick={() => (open ? close(true) : setOpen(true))}
+      >
+        <SlidersIcon size={14} />
+        <span>View</span>
+      </button>
+    </Tooltip>
+
+    {open && createPortal(<div
+      ref={popoverRef}
+      id={`${id}-popover`}
+      role="dialog"
+      aria-label="Calendar display options"
+      data-floating-popover
+      className="calendar-create-popover calendar-display-popover"
+      style={{
+        top: position?.top ?? 0,
+        left: position?.left ?? 0,
+        visibility: position ? 'visible' : 'hidden',
+      }}
+      onKeyDown={(event) => {
+        if (event.key === 'Escape') {
+          event.preventDefault()
+          event.stopPropagation()
+          close(true)
+        }
+      }}
+    >
+      <div className="calendar-display-group">
+        <span className="calendar-display-label">Month Presentation</span>
+        <SegmentedControl
+          label="Month presentation"
+          value={presentation}
+          options={MONTH_PRESENTATION_OPTIONS}
+          onChange={onPresentationChange}
+        />
+      </div>
+
+      {presentation === 'event' && <div className="calendar-display-group">
+        <span className="calendar-display-label">Reminder Dates</span>
+        <SegmentedControl
+          label="Reminder dates"
+          value={displayMode}
+          options={DISPLAY_MODE_OPTIONS}
+          onChange={onDisplayModeChange}
+        />
+      </div>}
+
+      <div className="calendar-display-legend" aria-label="Calendar legend">
+        {presentation === 'activity' ? <>
+          <span className="calendar-display-label">Projects Progressed</span>
+          <div className="calendar-legend-items calendar-activity-legend">
+            {ACTIVITY_LEGEND.map(({ level, label }) => <span className="calendar-legend-item" key={label}>
+              <span className="month-activity-swatch" data-activity-level={level} aria-hidden="true" />
+              {label}
+            </span>)}
+          </div>
+        </> : <>
+          <span className="calendar-display-label">Legend</span>
+          <div className="calendar-legend-items">
+            <span className="calendar-legend-item reminder"><ReminderIcon size={11} strokeWidth={2} />Reminders</span>
+            <span className="calendar-legend-item completed"><CheckIcon size={11} strokeWidth={2.4} />Completed</span>
+            <span className="calendar-legend-item progress"><TrendingUpIcon size={11} strokeWidth={2.1} />Progress</span>
+            <span className="calendar-legend-item overdue"><ClockAlertIcon size={11} strokeWidth={2} />Overdue</span>
+          </div>
+        </>}
+        <p className="calendar-display-tip">Shift+click two days to summarize that date range.</p>
+      </div>
     </div>, document.body)}
   </>
 }
