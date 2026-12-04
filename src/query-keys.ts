@@ -17,7 +17,7 @@ export const ALL_QUERY_KEYS = [
 
 export const EXPAND_KEYS = ['projectTree'] as const
 export const PROJECT_KEYS = ['projectTree', 'projectDetail', 'projectProgressMonth', 'dailyWeek', 'dailyRange', 'monthCalendar', 'dailyPlan', 'completedArchivePreview', 'storageInfo'] as const
-export const PLAN_KEYS = ['dailyPlan', 'projectTree', 'projectDetail', 'storageInfo'] as const
+export const PLAN_KEYS = ['dailyPlan', 'projectTree', 'projectDetail', 'monthCalendar', 'dailyRange', 'dailyWeek', 'storageInfo'] as const
 export const REMINDER_KEYS = ['dailyWeek', 'dailyRange', 'monthCalendar', 'dailyPlan', 'reminder', 'storageInfo'] as const
 export const TRASH_KEYS = ['projectTree', 'projectDetail', 'projectProgressMonth', 'dailyWeek', 'dailyRange', 'monthCalendar', 'dailyPlan', 'reminder', 'trash', 'trashPurgePreview', 'completedArchivePreview', 'storageInfo'] as const
 export const SETTINGS_KEYS = ['settings'] as const

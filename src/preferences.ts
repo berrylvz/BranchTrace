@@ -91,6 +91,7 @@ const CACHE_KEYS = {
   bootVisual: 'branchtrace:boot:visual-prefs',
   lastView: 'branchtrace:ui:last-view',
   monthPresentation: 'branchtrace:ui:month-presentation',
+  monthShowPlans: 'branchtrace:ui:month-show-plans',
   sidebarVisible: 'branchtrace:ui:sidebar-visible',
   lastSettingsSection: 'branchtrace:ui:settings-section',
 } as const
@@ -224,6 +225,14 @@ export function loadMonthPresentation(): MonthPresentation {
 
 export function saveMonthPresentation(presentation: MonthPresentation): void {
   safeSet(CACHE_KEYS.monthPresentation, presentation)
+}
+
+export function loadShowMonthPlans(): boolean {
+  return safeGet(CACHE_KEYS.monthShowPlans) !== 'false'
+}
+
+export function saveShowMonthPlans(show: boolean): void {
+  safeSet(CACHE_KEYS.monthShowPlans, show ? 'true' : 'false')
 }
 
 export function loadSidebarVisible(): boolean {

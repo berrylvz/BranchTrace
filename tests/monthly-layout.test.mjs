@@ -4,6 +4,7 @@ import {
   computeCellItemVisibility,
   computeMonthCellMetrics,
   computeOverdueStripLayout,
+  describeDayPlans,
   getCellRemindersForDisplayMode,
   getMonthCellItems,
   getMonthWeekCount,
@@ -213,6 +214,109 @@ test('getMonthCellItems orders reminders, completed projects, then progressed pr
       ['completed', 'p-done'],
       ['progressed', 'p-prog-1'],
       ['progressed', 'p-prog-2'],
+    ],
+  )
+})
+
+test('getMonthCellItems merges achieved plans, marks future plans as planned and past plans as missed, and honors showPlans toggle', () => {
+  const baseDay = {
+    plannedReminders: [
+      {
+        reminder: { id: 'r-1', title: 'Review', scheduledDate: '2026-11-24', status: 'active', completedDate: null, completedActionAt: null, canceledDate: null, sortOrder: 1024, version: 0 },
+        displayType: 'planned',
+        isPlannedAndCompletedSameDay: false,
+      },
+    ],
+    crossDayCompletedReminders: [],
+    completedProjects: [
+      { projectId: 'p-done', title: 'Ship v1.2', parentPath: ['Release'], shortId: null, status: 'completed', progressedSameDay: true },
+    ],
+    progressedProjects: [
+      { projectId: 'p-prog', title: 'SQLite tuning', parentPath: [], shortId: null, status: 'active' },
+      { projectId: 'p-unplanned', title: 'Unplanned task', parentPath: [], shortId: null, status: 'active' },
+    ],
+    plannedProjects: [
+      { projectId: 'p-pending', title: 'Draft RFC', parentPath: ['Docs'], shortId: null, status: 'active' },
+      { projectId: 'p-prog', title: 'SQLite tuning', parentPath: [], shortId: null, status: 'active' },
+      { projectId: 'p-done', title: 'Ship v1.2', parentPath: ['Release'], shortId: null, status: 'completed' },
+    ],
+  }
+
+  // Future date: unachieved plan has state 'planned', achieved plans merge into completed/progressed.
+  const futureItems = getMonthCellItems(
+    { ...baseDay, date: '2026-11-28' },
+    'both',
+    { today: '2026-11-24', showPlans: true },
+  )
+  assert.deepEqual(
+    futureItems.map((entry) => [
+      entry.kind,
+      entry.kind === 'reminder' ? entry.item.reminder.id : entry.item.projectId,
+      entry.kind === 'plan' ? entry.state : entry.kind === 'completed' || entry.kind === 'progressed' ? entry.planned : null,
+    ]),
+    [
+      ['reminder', 'r-1', null],
+      ['plan', 'p-pending', 'planned'],
+      ['completed', 'p-done', true],
+      ['progressed', 'p-prog', true],
+      ['progressed', 'p-unplanned', false],
+    ],
+  )
+
+  // Past date: unachieved plan has state 'missed'.
+  const pastItems = getMonthCellItems(
+    { ...baseDay, date: '2026-11-20' },
+    'both',
+    { today: '2026-11-24', showPlans: true },
+  )
+  const planEntry = pastItems.find((entry) => entry.kind === 'plan')
+  assert.ok(planEntry && planEntry.kind === 'plan')
+  assert.equal(planEntry.state, 'missed')
+
+  // Hidden plans: no plan rows, and planned marker is false on completed/progressed.
+  const hiddenItems = getMonthCellItems(
+    { ...baseDay, date: '2026-11-28' },
+    'both',
+    { today: '2026-11-24', showPlans: false },
+  )
+  assert.equal(hiddenItems.some((entry) => entry.kind === 'plan'), false)
+  for (const entry of hiddenItems) {
+    if (entry.kind === 'completed' || entry.kind === 'progressed') {
+      assert.equal(entry.planned, false)
+    }
+  }
+})
+
+test('describeDayPlans returns planned, achieved, and missed statuses', () => {
+  const day = {
+    completedProjects: [
+      { projectId: 'p-done', title: 'Done', parentPath: [], shortId: null, status: 'completed' },
+    ],
+    progressedProjects: [
+      { projectId: 'p-prog', title: 'Progressed', parentPath: [], shortId: null, status: 'active' },
+    ],
+    plannedProjects: [
+      { projectId: 'p-open', title: 'Open', parentPath: [], shortId: null, status: 'active' },
+      { projectId: 'p-prog', title: 'Progressed', parentPath: [], shortId: null, status: 'active' },
+      { projectId: 'p-done', title: 'Done', parentPath: [], shortId: null, status: 'completed' },
+    ],
+  }
+
+  assert.deepEqual(
+    describeDayPlans({ ...day, date: '2026-11-24' }, '2026-11-24').map((entry) => [entry.projectId, entry.state]),
+    [
+      ['p-open', 'planned'],
+      ['p-prog', 'achieved'],
+      ['p-done', 'achieved'],
+    ],
+  )
+
+  assert.deepEqual(
+    describeDayPlans({ ...day, date: '2026-11-20' }, '2026-11-24').map((entry) => [entry.projectId, entry.state]),
+    [
+      ['p-open', 'missed'],
+      ['p-prog', 'achieved'],
+      ['p-done', 'achieved'],
     ],
   )
 })

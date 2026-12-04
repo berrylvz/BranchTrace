@@ -228,6 +228,7 @@ export interface DailyDayDto {
   date: ISODate
   completedProjects: ProjectDailyItem[]
   progressedProjects: ProjectDailyItem[]
+  plannedProjects: ProjectDailyItem[]
   plannedReminders: ReminderDailyItem[]
   overdueReminders: ReminderDailyItem[]
   crossDayCompletedReminders: ReminderDailyItem[]
@@ -254,6 +255,7 @@ export interface MonthDayDto {
   progressedProjectCount: number
   completedProjects: ProjectDailyItem[]
   progressedProjects: ProjectDailyItem[]
+  plannedProjects: ProjectDailyItem[]
   plannedReminders: ReminderDailyItem[]
   crossDayCompletedReminders: ReminderDailyItem[]
 }

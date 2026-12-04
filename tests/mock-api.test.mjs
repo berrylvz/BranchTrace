@@ -534,3 +534,42 @@ test('mock startup automatically archives completed projects older than 30 days 
   assert.equal(tree.length, 1)
   assert.ok(tree[0].archivedAt)
 })
+
+test('mock month calendar and daily range include future planned projects in sort order and exclude trashed ones', async () => {
+  const { api } = await createMockApi()
+  const { today } = await api.getClockContext()
+  const futureDate = shiftDate(today, 3)
+
+  const parent = await api.createProject('Roadmap')
+  const childA = await api.createProject('Design Spec', parent.id)
+  const childB = await api.createProject('Build Prototype', parent.id)
+
+  await api.addProjectsToPlan(futureDate, [childB.id, childA.id])
+
+  const month = await api.getMonthCalendar(futureDate.slice(0, 7))
+  const futureMonthDay = month.days.find((day) => day.date === futureDate)
+  assert.ok(futureMonthDay)
+  assert.deepEqual(
+    futureMonthDay.plannedProjects.map((item) => item.projectId),
+    [childB.id, childA.id],
+  )
+  assert.deepEqual(futureMonthDay.plannedProjects[0].parentPath, ['Roadmap'])
+  assert.equal(futureMonthDay.plannedProjects[0].shortId, null)
+
+  const range = await api.getDailyRange(today, futureDate)
+  const futureRangeDay = range.days.find((day) => day.date === futureDate)
+  assert.ok(futureRangeDay)
+  assert.deepEqual(
+    futureRangeDay.plannedProjects.map((item) => item.projectId),
+    [childB.id, childA.id],
+  )
+
+  // Trashing a planned project hides it from calendar plannedProjects.
+  await api.trashProject(childB.id)
+  const monthAfterTrash = await api.getMonthCalendar(futureDate.slice(0, 7))
+  const dayAfterTrash = monthAfterTrash.days.find((day) => day.date === futureDate)
+  assert.deepEqual(
+    dayAfterTrash.plannedProjects.map((item) => item.projectId),
+    [childA.id],
+  )
+})

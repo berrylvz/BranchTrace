@@ -1,5 +1,5 @@
 import type { MonthlyDisplayMode } from './preferences.ts'
-import type { MonthDayDto, ProjectDailyItem, ReminderDailyItem } from './types'
+import type { ISODate, MonthDayDto, ProjectDailyItem, ReminderDailyItem } from './types'
 
 export type MonthDensity = 'comfortable' | 'cozy' | 'compact'
 
@@ -147,10 +147,44 @@ export interface CellReminderEntry {
   item: ReminderDailyItem
 }
 
+export type PlanState = 'planned' | 'missed'
+export type DayPlanStatus = 'planned' | 'achieved' | 'missed'
+
+export interface DescribedDayPlanItem {
+  projectId: string
+  item: ProjectDailyItem
+  state: DayPlanStatus
+}
+
 export type MonthCellItem =
   | { kind: 'reminder'; key: string; item: ReminderDailyItem }
-  | { kind: 'completed'; key: string; item: ProjectDailyItem }
-  | { kind: 'progressed'; key: string; item: ProjectDailyItem }
+  | { kind: 'plan'; key: string; item: ProjectDailyItem; state: PlanState }
+  | { kind: 'completed'; key: string; item: ProjectDailyItem; planned: boolean }
+  | { kind: 'progressed'; key: string; item: ProjectDailyItem; planned: boolean }
+
+export function describeDayPlans(
+  day: Pick<MonthDayDto, 'completedProjects' | 'progressedProjects'> & {
+    date?: ISODate
+    plannedProjects?: ProjectDailyItem[]
+  },
+  today: ISODate,
+): DescribedDayPlanItem[] {
+  const planned = day.plannedProjects ?? []
+  if (planned.length === 0) return []
+  const achievedIds = new Set<string>()
+  for (const item of day.completedProjects) achievedIds.add(item.projectId)
+  for (const item of day.progressedProjects) achievedIds.add(item.projectId)
+  const isPast = Boolean(today && day.date && day.date < today)
+  return planned.map((item) => ({
+    projectId: item.projectId,
+    item,
+    state: achievedIds.has(item.projectId)
+      ? 'achieved'
+      : isPast
+        ? 'missed'
+        : 'planned',
+  }))
+}
 
 export function getCellRemindersForDisplayMode(
   day: Pick<MonthDayDto, 'plannedReminders' | 'crossDayCompletedReminders'>,
@@ -191,23 +225,50 @@ export function getMonthCellItems(
   day: Pick<
     MonthDayDto,
     'plannedReminders' | 'crossDayCompletedReminders' | 'completedProjects' | 'progressedProjects'
-  >,
+  > & {
+    date?: ISODate
+    plannedProjects?: ProjectDailyItem[]
+  },
   mode: MonthlyDisplayMode,
+  options: { today: ISODate; showPlans: boolean } = { today: '', showPlans: false },
 ): MonthCellItem[] {
   const reminders = getCellRemindersForDisplayMode(day, mode).map<MonthCellItem>(({ key, item }) => ({
     kind: 'reminder',
     key: `reminder-${key}`,
     item,
   }))
+
+  const plannedIds = new Set<string>()
+  const achievedIds = new Set<string>()
+  if (options.showPlans) {
+    for (const item of day.completedProjects) achievedIds.add(item.projectId)
+    for (const item of day.progressedProjects) achievedIds.add(item.projectId)
+    for (const item of day.plannedProjects ?? []) plannedIds.add(item.projectId)
+  }
+
+  const isPast = Boolean(options.today && day.date && day.date < options.today)
+  const plans: MonthCellItem[] = options.showPlans
+    ? (day.plannedProjects ?? [])
+      .filter((item) => !achievedIds.has(item.projectId))
+      .map<MonthCellItem>((item) => ({
+        kind: 'plan',
+        key: `plan-project-${item.projectId}`,
+        item,
+        state: isPast ? 'missed' : 'planned',
+      }))
+    : []
+
   const completed = day.completedProjects.map<MonthCellItem>((item) => ({
     kind: 'completed',
     key: `completed-project-${item.projectId}`,
     item,
+    planned: plannedIds.has(item.projectId),
   }))
   const progressed = day.progressedProjects.map<MonthCellItem>((item) => ({
     kind: 'progressed',
     key: `progressed-project-${item.projectId}`,
     item,
+    planned: plannedIds.has(item.projectId),
   }))
-  return [...reminders, ...completed, ...progressed]
+  return [...reminders, ...plans, ...completed, ...progressed]
 }

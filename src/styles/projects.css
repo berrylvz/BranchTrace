@@ -240,7 +240,8 @@
 }
 
 .project-row.is-archived:hover,
-.project-row.is-archived:focus-within {
+.project-row.is-archived:focus-within,
+.project-row.is-archived.is-context-target {
   opacity: 1;
 }
 
@@ -295,6 +296,15 @@
 }
 
 .project-row.is-selected {
+  background: var(--color-primary-soft);
+}
+
+.project-row.is-context-target {
+  background: var(--color-surface-hover);
+  box-shadow: inset 0 0 0 1px var(--color-border-strong);
+}
+
+.project-row.is-selected.is-context-target {
   background: var(--color-primary-soft);
 }
 
@@ -775,6 +785,8 @@
 .project-row:hover .row-quick-actions .more-button,
 .project-row:focus-within .row-quick-actions .add-child-button,
 .project-row:focus-within .row-quick-actions .more-button,
+.project-row.is-context-target .row-quick-actions .add-child-button,
+.project-row.is-context-target .row-quick-actions .more-button,
 .project-row .row-quick-actions .more-button[aria-expanded="true"] {
   opacity: 1;
   pointer-events: auto;

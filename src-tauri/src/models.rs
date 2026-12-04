@@ -618,6 +618,7 @@ pub struct DailyDayDto {
     pub date: String,
     pub completed_projects: Vec<ProjectDailyItem>,
     pub progressed_projects: Vec<ProjectDailyItem>,
+    pub planned_projects: Vec<ProjectDailyItem>,
     pub planned_reminders: Vec<ReminderDailyItem>,
     pub overdue_reminders: Vec<ReminderDailyItem>,
     pub cross_day_completed_reminders: Vec<ReminderDailyItem>,
@@ -650,6 +651,7 @@ pub struct MonthDayDto {
     pub progressed_project_count: i64,
     pub completed_projects: Vec<ProjectDailyItem>,
     pub progressed_projects: Vec<ProjectDailyItem>,
+    pub planned_projects: Vec<ProjectDailyItem>,
     pub planned_reminders: Vec<ReminderDailyItem>,
     pub cross_day_completed_reminders: Vec<ReminderDailyItem>,
 }

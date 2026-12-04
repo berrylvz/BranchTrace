@@ -224,6 +224,7 @@ export function ActionMenu({
   active = false,
   contextAnchor = null,
   onContextClose,
+  onContextRestoreFocus,
 }: {
   label: string
   items: MenuItem[]
@@ -231,6 +232,7 @@ export function ActionMenu({
   active?: boolean
   contextAnchor?: { x: number; y: number } | null
   onContextClose?: () => void
+  onContextRestoreFocus?: () => void
 }) {
   const [triggerOpen, setTriggerOpen] = useState(false)
   const [position, setPosition] = useState<{ top: number; left: number } | null>(null)
@@ -248,16 +250,16 @@ export function ActionMenu({
     }
   }, [disabled, onContextClose])
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    if (!open) {
+      setPosition(null)
+      return
+    }
     if (contextAnchor) {
       firstFocus.current = 'first'
       setTriggerOpen(false)
-      setPosition(null)
     }
-  }, [contextAnchor])
-
-  useLayoutEffect(() => {
-    if (!open || !menu.current) return
+    if (!menu.current) return
     hasFocused.current = false
     const reposition = (event?: Event) => {
       if (event?.target instanceof Node && menu.current?.contains(event.target)) return
@@ -287,7 +289,7 @@ export function ActionMenu({
     }
     reposition()
 
-    const outside = (event: PointerEvent) => {
+    const outside = (event: PointerEvent | MouseEvent) => {
       const target = event.target as Node
       if (!menu.current?.contains(target) && (contextAnchor || !trigger.current?.contains(target))) {
         setTriggerOpen(false)
@@ -295,10 +297,12 @@ export function ActionMenu({
       }
     }
     document.addEventListener('pointerdown', outside)
+    document.addEventListener('contextmenu', outside, true)
     window.addEventListener('resize', reposition)
     window.addEventListener('scroll', reposition, true)
     return () => {
       document.removeEventListener('pointerdown', outside)
+      document.removeEventListener('contextmenu', outside, true)
       window.removeEventListener('resize', reposition)
       window.removeEventListener('scroll', reposition, true)
     }
@@ -309,13 +313,16 @@ export function ActionMenu({
     hasFocused.current = true
     const buttons = menu.current?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')
     if (buttons) buttons[firstFocus.current === 'last' ? buttons.length - 1 : 0]?.focus({ preventScroll: true })
-  }, [open, position])
+  }, [open, position, contextAnchor])
 
-  const close = (restoreTriggerFocus = true) => {
+  const close = (restoreFocus = true) => {
     const wasContext = Boolean(contextAnchor)
     setTriggerOpen(false)
     onContextClose?.()
-    if (restoreTriggerFocus && !wasContext) {
+    if (!restoreFocus) return
+    if (wasContext) {
+      onContextRestoreFocus?.()
+    } else {
       trigger.current?.focus({ preventScroll: true })
     }
   }
@@ -360,8 +367,14 @@ export function ActionMenu({
       role="menu"
       aria-labelledby={id}
       style={{ top: position?.top ?? 0, left: position?.left ?? 0, visibility: position ? 'visible' : 'hidden' }}
-      onContextMenu={(event) => event.preventDefault()}
+      onContextMenu={(event) => {
+        event.preventDefault()
+        event.stopPropagation()
+      }}
+      onClick={(event) => event.stopPropagation()}
+      onDoubleClick={(event) => event.stopPropagation()}
       onKeyDown={(event) => {
+        event.stopPropagation()
         const buttons = Array.from(menu.current?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)') ?? [])
         const index = buttons.indexOf(document.activeElement as HTMLButtonElement)
         if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) {
@@ -370,7 +383,6 @@ export function ActionMenu({
           buttons[next]?.focus()
         } else if (event.key === 'Escape') {
           event.preventDefault()
-          event.stopPropagation()
           close(true)
         } else if (event.key === 'Tab') close(true)
       }}
@@ -381,7 +393,7 @@ export function ActionMenu({
       tabIndex={-1}
       disabled={item.disabled}
       className={`${item.danger ? 'danger-text' : ''} ${item.separator ? 'menu-separator' : ''}`}
-      onClick={() => { close(false); item.onSelect() }}
+      onClick={() => { close(true); item.onSelect() }}
     >{item.label}</button>)}</div>, document.body)}
   </>
 }

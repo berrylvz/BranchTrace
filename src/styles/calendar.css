@@ -412,6 +412,7 @@
 .month-stat.completed { color: var(--color-completed); background: var(--color-completed-soft); }
 .month-stat.progressed { color: var(--color-progress); background: var(--color-progress-soft); }
 .month-stat.reminders { color: var(--color-text-secondary); background: var(--color-surface-hover); }
+.month-stat.plans { color: var(--color-primary); background: var(--color-primary-soft); }
 
 .month-grid.density-compact .month-stat { padding: 1px 3.5px; font-size: var(--font-size-2xs); }
 
@@ -482,11 +483,43 @@
 .month-project-row.preview.progressed:hover {
   border-color: var(--color-progress-border);
 }
+.month-plan-row.preview.planned {
+  background: var(--color-primary-soft);
+  border-color: color-mix(in srgb, var(--color-primary) 48%, transparent);
+  border-style: dashed;
+  color: var(--color-text-primary);
+}
+.month-plan-row.preview.planned .month-project-icon {
+  color: var(--color-primary);
+}
+.month-plan-row.preview.planned:hover {
+  border-color: var(--color-primary);
+}
+.month-plan-row.preview.missed {
+  background: var(--color-surface-subtle);
+  border-color: var(--color-border-strong);
+  border-style: dashed;
+  color: var(--color-text-secondary);
+}
+.month-plan-row.preview.missed .month-project-icon {
+  color: var(--color-text-muted);
+}
+.month-plan-row.preview.missed .month-project-title {
+  text-decoration: line-through;
+  text-decoration-color: var(--color-border-strong);
+}
+.month-plan-row.preview.missed:hover {
+  background: var(--color-surface-hover);
+  border-color: var(--color-text-muted);
+}
 .month-cell.selected .month-project-row.preview.completed {
   border-color: var(--color-completed-border);
 }
 .month-cell.selected .month-project-row.preview.progressed {
   border-color: var(--color-progress-border);
+}
+.month-cell.selected .month-plan-row.preview.planned {
+  border-color: var(--color-primary);
 }
 .month-cell.outside-month .month-project-row.preview {
   opacity: .92;
@@ -507,6 +540,13 @@
   text-overflow: ellipsis;
   font-size: var(--font-size-xs);
   line-height: 1.2;
+}
+.month-project-plan-mark {
+  flex: 0 0 auto;
+  display: inline-grid;
+  place-items: center;
+  color: var(--color-primary);
+  opacity: .85;
 }
 .month-project-shortid {
   flex: 0 0 auto;
@@ -636,9 +676,14 @@
   background: var(--color-surface);
 }
 .month-reminder-row.in-panel:hover,
-.month-reminder-row.in-panel:focus-within {
+.month-reminder-row.in-panel:focus-within,
+.month-reminder-row.in-panel.is-context-target {
   background: var(--color-surface-hover);
   border-color: var(--color-border);
+}
+
+.month-reminder-row.is-context-target {
+  box-shadow: inset 0 0 0 1px var(--color-border-strong);
 }
 
 .month-reminder-row.is-dragging { opacity: .42; }
@@ -754,6 +799,8 @@
 .month-reminder-row.in-panel:hover .more-button,
 .month-reminder-row.in-panel:focus-within .reminder-delete-btn,
 .month-reminder-row.in-panel:focus-within .more-button,
+.month-reminder-row.in-panel.is-context-target .reminder-delete-btn,
+.month-reminder-row.in-panel.is-context-target .more-button,
 .month-reminder-row.in-panel .more-button[aria-expanded="true"] {
   opacity: 1;
   pointer-events: auto;
@@ -807,6 +854,7 @@
   gap: 5px;
 }
 .calendar-legend-item.reminder { color: var(--color-text-secondary); }
+.calendar-legend-item.plan { color: var(--color-primary); }
 .calendar-legend-item.completed { color: var(--color-completed); }
 .calendar-legend-item.progress { color: var(--color-progress); }
 .calendar-legend-item.overdue { color: var(--color-overdue); }
@@ -909,6 +957,7 @@
   font-weight: 600;
   color: var(--color-text-secondary);
 }
+.day-panel-section-title.tone-plan { color: var(--color-primary); }
 .day-panel-section-title.tone-completed { color: var(--color-completed); }
 .day-panel-section-title.tone-progress { color: var(--color-progress); }
 .day-panel-section-title.tone-overdue { color: var(--color-overdue); }
@@ -926,6 +975,12 @@
   font-size: var(--font-size-sm);
   border: 1px dashed var(--color-border);
   border-radius: var(--radius-md);
+}
+
+.day-plan-item.missed .item-heading strong {
+  color: var(--color-text-secondary);
+  text-decoration: line-through;
+  text-decoration-color: var(--color-border-strong);
 }
 
 /* Custom Date Range Summary Mode (1–30 Days) */

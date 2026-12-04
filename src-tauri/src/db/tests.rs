@@ -117,7 +117,8 @@ fn duplicate_daily_items_receive_unique_prefixes() {
     };
     let mut completed = vec![make("abcdef01-0000")];
     let mut progressed = vec![make("abcdef02-0000")];
-    apply_short_ids(&mut completed, &mut progressed);
+    let mut planned = vec![];
+    apply_short_ids(&mut completed, &mut progressed, &mut planned);
     assert_ne!(completed[0].short_id, progressed[0].short_id);
     assert_eq!(completed[0].short_id.as_deref(), Some("abcdef01"));
     assert_eq!(progressed[0].short_id.as_deref(), Some("abcdef02"));
@@ -2723,6 +2724,189 @@ fn backup_v3_roundtrip_preserves_archive_and_timezone_and_imports_v2_backup() {
     let v2_settings = get_app_settings(&fresh).unwrap();
     assert_eq!(v2_settings.time_zone, "system");
     assert_eq!(v2_settings.completed_project_auto_archive_days, 30);
+}
+
+#[test]
+fn month_calendar_includes_future_plan_entries_in_sort_order() {
+    let mut connection = test_connection();
+    let today = NaiveDate::from_ymd_opt(2026, 6, 10).unwrap();
+    let future_date = "2026-06-15";
+
+    let parent = create_project(&mut connection, "Alpha", None).unwrap();
+    let child_a = create_project(&mut connection, "First Child", Some(parent.id.clone())).unwrap();
+    let child_b = create_project(&mut connection, "Second Child", Some(parent.id.clone())).unwrap();
+
+    add_projects_to_plan_on(
+        &mut connection,
+        Some(future_date.into()),
+        vec![child_b.id.clone(), child_a.id.clone()],
+        today,
+    )
+    .unwrap();
+
+    let cal = get_month_calendar_on(&connection, "2026-06", today).unwrap();
+    let day = cal.days.iter().find(|d| d.date == future_date).unwrap();
+    let ids: Vec<&str> = day
+        .planned_projects
+        .iter()
+        .map(|item| item.project_id.as_str())
+        .collect();
+    assert_eq!(ids, vec![child_b.id.as_str(), child_a.id.as_str()]);
+    assert_eq!(day.planned_projects[0].parent_path, vec!["Alpha"]);
+
+    // Reorder and verify calendar respects the new sort_order.
+    reorder_daily_plan_on(
+        &mut connection,
+        Some(future_date.into()),
+        vec![child_a.id.clone(), child_b.id.clone()],
+        today,
+    )
+    .unwrap();
+    let cal_after = get_month_calendar_on(&connection, "2026-06", today).unwrap();
+    let day_after = cal_after
+        .days
+        .iter()
+        .find(|d| d.date == future_date)
+        .unwrap();
+    let ids_after: Vec<&str> = day_after
+        .planned_projects
+        .iter()
+        .map(|item| item.project_id.as_str())
+        .collect();
+    assert_eq!(ids_after, vec![child_a.id.as_str(), child_b.id.as_str()]);
+}
+
+#[test]
+fn month_calendar_includes_past_plan_entries_and_archived_projects() {
+    let mut connection = test_connection();
+    let past = NaiveDate::from_ymd_opt(2026, 5, 10).unwrap();
+    let today = NaiveDate::from_ymd_opt(2026, 6, 10).unwrap();
+
+    let p = create_project(&mut connection, "Archived Planned", None).unwrap();
+    add_projects_to_plan_on(
+        &mut connection,
+        Some("2026-05-10".into()),
+        vec![p.id.clone()],
+        past,
+    )
+    .unwrap();
+    let p = set_project_progress_on(
+        &mut connection,
+        &p.id,
+        Some("2026-05-10".into()),
+        true,
+        p.version,
+        past,
+    )
+    .unwrap();
+    let p = set_project_terminal_on(
+        &mut connection,
+        &p.id,
+        p.version,
+        TerminalStatus::Completed,
+        past,
+    )
+    .unwrap();
+    let _p = archive_project(&mut connection, &p.id, p.version).unwrap();
+
+    let cal = get_month_calendar_on(&connection, "2026-05", today).unwrap();
+    let day = cal.days.iter().find(|d| d.date == "2026-05-10").unwrap();
+    assert_eq!(day.planned_projects.len(), 1);
+    assert_eq!(day.planned_projects[0].project_id, p.id);
+    // Same project in both completed and planned must NOT get a bogus short_id.
+    assert_eq!(day.planned_projects[0].short_id, None);
+    assert_eq!(day.completed_projects[0].short_id, None);
+}
+
+#[test]
+fn month_calendar_excludes_soft_deleted_planned_projects() {
+    let mut connection = test_connection();
+    let today = NaiveDate::from_ymd_opt(2026, 6, 10).unwrap();
+    let future_date = "2026-06-18";
+
+    let keep = create_project(&mut connection, "Keep", None).unwrap();
+    let drop_me = create_project(&mut connection, "Drop", None).unwrap();
+    add_projects_to_plan_on(
+        &mut connection,
+        Some(future_date.into()),
+        vec![keep.id.clone(), drop_me.id.clone()],
+        today,
+    )
+    .unwrap();
+    trash_project(&mut connection, &drop_me.id).unwrap();
+
+    let cal = get_month_calendar_on(&connection, "2026-06", today).unwrap();
+    let day = cal.days.iter().find(|d| d.date == future_date).unwrap();
+    let ids: Vec<&str> = day
+        .planned_projects
+        .iter()
+        .map(|item| item.project_id.as_str())
+        .collect();
+    assert_eq!(ids, vec![keep.id.as_str()]);
+}
+
+#[test]
+fn daily_range_includes_planned_projects() {
+    let mut connection = test_connection();
+    let today = NaiveDate::from_ymd_opt(2026, 6, 10).unwrap();
+    let p = create_project(&mut connection, "Range Planned", None).unwrap();
+    add_projects_to_plan_on(
+        &mut connection,
+        Some("2026-06-12".into()),
+        vec![p.id.clone()],
+        today,
+    )
+    .unwrap();
+
+    let range = get_daily_range_on(&connection, "2026-06-10", "2026-06-14", today).unwrap();
+    let day = range.days.iter().find(|d| d.date == "2026-06-12").unwrap();
+    assert_eq!(day.planned_projects.len(), 1);
+    assert_eq!(day.planned_projects[0].project_id, p.id);
+
+    let week = get_daily_week_on(&connection, "2026-06-08", today).unwrap();
+    let week_day = week.days.iter().find(|d| d.date == "2026-06-12").unwrap();
+    assert_eq!(week_day.planned_projects.len(), 1);
+    assert_eq!(week_day.planned_projects[0].project_id, p.id);
+}
+
+#[test]
+fn planned_projects_share_short_ids_with_progress_items() {
+    let mut connection = test_connection();
+    let today = NaiveDate::from_ymd_opt(2026, 6, 10).unwrap();
+    let date_str = "2026-06-10";
+
+    let parent = create_project(&mut connection, "Group", None).unwrap();
+    let p1 = create_project(&mut connection, "Duplicate", Some(parent.id.clone())).unwrap();
+    let p2 = create_project(&mut connection, "Duplicate", Some(parent.id.clone())).unwrap();
+
+    // p1 is progressed today; p2 is planned today (without progress).
+    set_project_progress_on(
+        &mut connection,
+        &p1.id,
+        Some(date_str.into()),
+        true,
+        p1.version,
+        today,
+    )
+    .unwrap();
+    add_projects_to_plan_on(
+        &mut connection,
+        Some(date_str.into()),
+        vec![p2.id.clone()],
+        today,
+    )
+    .unwrap();
+
+    let cal = get_month_calendar_on(&connection, "2026-06", today).unwrap();
+    let day = cal.days.iter().find(|d| d.date == date_str).unwrap();
+    assert_eq!(day.progressed_projects.len(), 1);
+    assert_eq!(day.planned_projects.len(), 1);
+    assert!(day.progressed_projects[0].short_id.is_some());
+    assert!(day.planned_projects[0].short_id.is_some());
+    assert_ne!(
+        day.progressed_projects[0].short_id,
+        day.planned_projects[0].short_id
+    );
 }
 
 fn test_connection() -> Connection {

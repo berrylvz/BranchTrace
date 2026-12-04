@@ -113,8 +113,21 @@ export interface DailyDayDto {
   date: ISODate;
   completedProjects: ProjectDailyItem[];
   progressedProjects: ProjectDailyItem[];
+  plannedProjects: ProjectDailyItem[];    // 按 daily_plan_entries.sort_order, project_id 排序；排除软删除，保留归档历史
   plannedReminders: ReminderDailyItem[];
   overdueReminders: ReminderDailyItem[];  // 仅真实今日可能非空
+  crossDayCompletedReminders: ReminderDailyItem[];
+}
+
+export interface MonthDayDto {
+  date: ISODate;
+  inCurrentMonth: boolean;
+  completedProjectCount: number;
+  progressedProjectCount: number;
+  completedProjects: ProjectDailyItem[];
+  progressedProjects: ProjectDailyItem[];
+  plannedProjects: ProjectDailyItem[];    // 按 daily_plan_entries.sort_order, project_id 排序；排除软删除，保留归档历史
+  plannedReminders: ReminderDailyItem[];
   crossDayCompletedReminders: ReminderDailyItem[];
 }
 

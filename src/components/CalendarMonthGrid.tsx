@@ -8,7 +8,7 @@ import {
   getMonthCellItems,
   getMonthWeekCount,
 } from '../monthly-layout'
-import type { MonthCellMetrics } from '../monthly-layout'
+import type { MonthCellMetrics, PlanState } from '../monthly-layout'
 import type { CalendarDisplayMode, MonthPresentation } from '../preferences'
 import { REMINDER_KEYS } from '../query-keys'
 import { countProjectsWithProgress } from '../range-summary'
@@ -25,6 +25,7 @@ import {
 } from '../ui-format'
 import {
   CheckIcon,
+  ListChecksIcon,
   MinusIcon,
   ReminderIcon,
   TrendingUpIcon,
@@ -45,6 +46,7 @@ export function CalendarMonthGrid({
   activeDayDate,
   presentation,
   displayMode,
+  showPlans,
   pendingKey,
   onSelectDay,
   onOpenProjectDetail,
@@ -54,6 +56,7 @@ export function CalendarMonthGrid({
   activeDayDate: ISODate | null
   presentation: MonthPresentation
   displayMode: CalendarDisplayMode
+  showPlans: boolean
   pendingKey: string | null
   onSelectDay: (date: ISODate, options?: { shiftKey?: boolean }) => void
   onOpenProjectDetail: (projectId: string) => void
@@ -121,6 +124,7 @@ export function CalendarMonthGrid({
           isLastRow={index >= (weekCount - 1) * 7}
           presentation={presentation}
           displayMode={displayMode}
+          showPlans={showPlans}
           dateFormat={settings.dateFormat}
           cellHeight={cellHeight}
           metrics={cellMetrics}
@@ -141,6 +145,7 @@ const MonthDayCell = memo(function MonthDayCell({
   isLastRow,
   presentation,
   displayMode,
+  showPlans,
   dateFormat,
   cellHeight,
   metrics,
@@ -155,6 +160,7 @@ const MonthDayCell = memo(function MonthDayCell({
   isLastRow: boolean
   presentation: MonthPresentation
   displayMode: CalendarDisplayMode
+  showPlans: boolean
   dateFormat: DateFormat
   cellHeight: number
   metrics: MonthCellMetrics
@@ -176,8 +182,8 @@ const MonthDayCell = memo(function MonthDayCell({
   const hasProjectStats = day.completedProjectCount > 0 || day.progressedProjectCount > 0
 
   const allItems = useMemo(
-    () => isActivity ? [] : getMonthCellItems(day, displayMode),
-    [day, displayMode, isActivity],
+    () => isActivity ? [] : getMonthCellItems(day, displayMode, { today, showPlans }),
+    [day, displayMode, isActivity, today, showPlans],
   )
 
   const visibility = useMemo(
@@ -190,19 +196,26 @@ const MonthDayCell = memo(function MonthDayCell({
     () => allItems.reduce((count, entry) => (entry.kind === 'reminder' ? count + 1 : count), 0),
     [allItems],
   )
+  const planCount = useMemo(
+    () => allItems.reduce((count, entry) => (entry.kind === 'plan' ? count + 1 : count), 0),
+    [allItems],
+  )
   const moreTooltip = useMemo(() => {
     if (!visibility.showMoreRow || visibility.hiddenCount <= 0) return undefined
     let hiddenReminders = 0
+    let hiddenPlans = 0
     let hiddenCompleted = 0
     let hiddenProgressed = 0
     for (let index = visibility.visibleCount; index < allItems.length; index += 1) {
       const entry = allItems[index]
       if (entry.kind === 'reminder') hiddenReminders += 1
+      else if (entry.kind === 'plan') hiddenPlans += 1
       else if (entry.kind === 'completed') hiddenCompleted += 1
       else hiddenProgressed += 1
     }
     const parts = [
       hiddenReminders > 0 ? `${hiddenReminders} ${hiddenReminders === 1 ? 'reminder' : 'reminders'}` : null,
+      hiddenPlans > 0 ? `${hiddenPlans} ${hiddenPlans === 1 ? 'plan' : 'plans'}` : null,
       hiddenCompleted > 0 ? `${hiddenCompleted} completed` : null,
       hiddenProgressed > 0 ? `${hiddenProgressed} progress` : null,
     ].filter(Boolean)
@@ -251,6 +264,10 @@ const MonthDayCell = memo(function MonthDayCell({
           className="month-stat reminders"
           title={`${reminderCount} ${reminderCount === 1 ? 'reminder' : 'reminders'}`}
         ><ReminderIcon size={9} strokeWidth={2.2} />{reminderCount}</span>}
+        {visibility.showHeaderOverflow && planCount > 0 && <span
+          className="month-stat plans"
+          title={`${planCount} planned ${planCount === 1 ? 'project' : 'projects'}`}
+        ><ListChecksIcon size={9} strokeWidth={2.2} />{planCount}</span>}
       </div>
       {activityCount !== null ? <span className="month-activity-count" title={activityLabel} aria-hidden="true">{activityCount}</span> : hasProjectStats && <div className="month-project-stats">
         {day.completedProjectCount > 0 && <span
@@ -277,11 +294,22 @@ const MonthDayCell = memo(function MonthDayCell({
             onAction={onAction}
           />
         }
+        if (entry.kind === 'plan') {
+          return <MonthCellPlanPreview
+            key={entry.key}
+            item={entry.item}
+            date={day.date}
+            state={entry.state}
+            onSelectDay={onSelectDay}
+            onOpenProjectDetail={onOpenProjectDetail}
+          />
+        }
         return <MonthCellProjectPreview
           key={entry.key}
           item={entry.item}
           date={day.date}
           completed={entry.kind === 'completed'}
+          planned={entry.planned}
           onSelectDay={onSelectDay}
           onOpenProjectDetail={onOpenProjectDetail}
         />
@@ -367,24 +395,72 @@ function MonthCellReminderPreview({
   </div>
 }
 
+function MonthCellPlanPreview({
+  item,
+  date,
+  state,
+  onSelectDay,
+  onOpenProjectDetail,
+}: {
+  item: ProjectDailyItem
+  date: ISODate
+  state: PlanState
+  onSelectDay: (date: ISODate, options?: { shiftKey?: boolean }) => void
+  onOpenProjectDetail: (projectId: string) => void
+}) {
+  const fullPath = [...item.parentPath, item.title].join(' / ')
+  const statusLabel = state === 'missed' ? 'Plan missed' : 'Plan'
+  const tooltip = `${statusLabel} · ${fullPath}`
+
+  const handleClick = (event: MouseEvent<HTMLButtonElement>) => {
+    event.stopPropagation()
+    if (event.shiftKey) {
+      onSelectDay(date, { shiftKey: true })
+      return
+    }
+    onOpenProjectDetail(item.projectId)
+  }
+
+  return <button
+    type="button"
+    data-month-stop
+    className={`month-project-row month-plan-row preview ${state}`}
+    title={tooltip}
+    aria-label={`${statusLabel}: ${item.title}${item.shortId ? ` (${item.shortId})` : ''}`}
+    onClick={handleClick}
+  >
+    <span className="month-project-icon" aria-hidden="true">
+      <ListChecksIcon size={11} strokeWidth={2.1} />
+    </span>
+    <span className="month-project-title">{item.title}</span>
+    {item.shortId && <span className="month-project-shortid">{item.shortId}</span>}
+  </button>
+}
+
 function MonthCellProjectPreview({
   item,
   date,
   completed,
+  planned = false,
   onSelectDay,
   onOpenProjectDetail,
 }: {
   item: ProjectDailyItem
   date: ISODate
   completed: boolean
+  planned?: boolean
   onSelectDay: (date: ISODate, options?: { shiftKey?: boolean }) => void
   onOpenProjectDetail: (projectId: string) => void
 }) {
   const fullPath = [...item.parentPath, item.title].join(' / ')
   const statusLabel = completed ? 'Completed' : 'Progress'
-  const tooltip = completed && item.progressedSameDay
-    ? `${statusLabel} · ${fullPath} · Progressed same day`
-    : `${statusLabel} · ${fullPath}`
+  const tooltipParts = [
+    statusLabel,
+    fullPath,
+    completed && item.progressedSameDay ? 'Progressed same day' : null,
+    planned ? 'Planned (achieved)' : null,
+  ].filter(Boolean)
+  const tooltip = tooltipParts.join(' · ')
 
   const handleClick = (event: MouseEvent<HTMLButtonElement>) => {
     event.stopPropagation()
@@ -400,13 +476,16 @@ function MonthCellProjectPreview({
     data-month-stop
     className={`month-project-row preview ${completed ? 'completed' : 'progressed'}`}
     title={tooltip}
-    aria-label={`${statusLabel}: ${item.title}${item.shortId ? ` (${item.shortId})` : ''}`}
+    aria-label={`${statusLabel}: ${item.title}${item.shortId ? ` (${item.shortId})` : ''}${planned ? ', planned' : ''}`}
     onClick={handleClick}
   >
     <span className="month-project-icon" aria-hidden="true">
       {completed ? <CheckIcon size={11} strokeWidth={2.5} /> : <TrendingUpIcon size={11} strokeWidth={2.2} />}
     </span>
     <span className="month-project-title">{item.title}</span>
+    {planned && <span className="month-project-plan-mark" aria-hidden="true">
+      <ListChecksIcon size={10} strokeWidth={2.2} />
+    </span>}
     {item.shortId && <span className="month-project-shortid">{item.shortId}</span>}
   </button>
 }

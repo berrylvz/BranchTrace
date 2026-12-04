@@ -4,8 +4,11 @@ import { useQuery } from '@tanstack/react-query'
 import { api } from '../api'
 import { STATUS_TEXT } from '../constants'
 import type { DropPosition } from '../constants'
+import { describeDayPlans } from '../monthly-layout'
+import type { DayPlanStatus, DescribedDayPlanItem } from '../monthly-layout'
 import { computeReorderedIds } from '../project-tree'
 import { REMINDER_KEYS, TRASH_KEYS } from '../query-keys'
+import { formatProjectParentSummary } from '../range-summary'
 import { useAppSettingsContext } from '../SettingsContext'
 import type { DailyDayDto, ISODate, MonthDayDto, ReminderDailyItem } from '../types'
 import {
@@ -25,6 +28,7 @@ import {
   CheckIcon,
   CloseIcon,
   GripIcon,
+  ListChecksIcon,
   MinusIcon,
   TrashIcon,
   TrendingUpIcon,
@@ -78,6 +82,8 @@ export function MonthReminderRow({
   const [renameDraft, setRenameDraft] = useState(reminder.title)
   const [renameError, setRenameError] = useState<string | null>(null)
   const [contextAnchor, setContextAnchor] = useState<{ x: number; y: number } | null>(null)
+  const rowRef = useRef<HTMLDivElement>(null)
+  const checkButtonRef = useRef<HTMLButtonElement>(null)
   const renameInputRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
@@ -88,6 +94,13 @@ export function MonthReminderRow({
 
   const closeDialog = () => setDialog(null)
   const closeContext = useCallback(() => setContextAnchor(null), [])
+  const restoreContextFocus = useCallback(() => {
+    if (checkButtonRef.current && !checkButtonRef.current.disabled) {
+      checkButtonRef.current.focus({ preventScroll: true })
+      return
+    }
+    rowRef.current?.querySelector<HTMLElement>('.more-button:not(:disabled)')?.focus({ preventScroll: true })
+  }, [])
   const rowPrefix = `reminder:${reminder.id}:`
   const rowBusy = pendingKey?.startsWith(rowPrefix) ?? false
   const renamePending = pendingKey === `${rowPrefix}rename`
@@ -185,8 +198,9 @@ export function MonthReminderRow({
 
   return <>
     <div
+      ref={rowRef}
       data-month-stop
-      className={`month-reminder-row ${inPanel ? 'in-panel' : 'in-overdue-bar'} ${reminder.status} ${isOverdueItem ? 'overdue' : ''} ${isDragging ? 'is-dragging' : ''} ${dropPosition ? `drop-${dropPosition}` : ''} ${rowBusy ? 'is-pending' : ''}`}
+      className={`month-reminder-row ${inPanel ? 'in-panel' : 'in-overdue-bar'} ${reminder.status} ${isOverdueItem ? 'overdue' : ''} ${contextAnchor ? 'is-context-target' : ''} ${isDragging ? 'is-dragging' : ''} ${dropPosition ? `drop-${dropPosition}` : ''} ${rowBusy ? 'is-pending' : ''}`}
       onClick={(event) => event.stopPropagation()}
       onKeyDown={(event) => {
         if (event.key === 'F2' && !editingTitle && !isEditableElement(event.target)) {
@@ -236,6 +250,7 @@ export function MonthReminderRow({
       ><GripIcon size={12} /></button>}
 
       <button
+        ref={checkButtonRef}
         type="button"
         role="checkbox"
         aria-checked={reminder.status === 'completed'}
@@ -303,7 +318,7 @@ export function MonthReminderRow({
             onClick={() => setDialog('trash')}
           ><TrashIcon size={13} /></button>
         </Tooltip>}
-        <ActionMenu label={`More actions for ${reminder.title}`} items={menuItems} disabled={rowBusy} contextAnchor={contextAnchor} onContextClose={closeContext} />
+        <ActionMenu label={`More actions for ${reminder.title}`} items={menuItems} disabled={rowBusy} contextAnchor={contextAnchor} onContextClose={closeContext} onContextRestoreFocus={restoreContextFocus} />
       </div>}
     </div>
 
@@ -428,6 +443,10 @@ export function DayDetailPanel({
 
   const completedProjects = monthDay?.completedProjects ?? resolvedDailyDay?.completedProjects ?? []
   const progressedProjects = monthDay?.progressedProjects ?? resolvedDailyDay?.progressedProjects ?? []
+  const plannedProjects = useMemo(() => {
+    const source = monthDay ?? resolvedDailyDay
+    return source ? describeDayPlans(source, today) : []
+  }, [monthDay, resolvedDailyDay, today])
   const completedCount = monthDay?.completedProjectCount ?? completedProjects.length
   const progressedCount = monthDay?.progressedProjectCount ?? progressedProjects.length
   const loadingDayData = !monthDay && !resolvedDailyDay && weekQuery.isLoading
@@ -510,6 +529,21 @@ export function DayDetailPanel({
       </div> : <div className="day-panel-empty">No reminders scheduled for this day.</div>}
     </section>
 
+    {plannedProjects.length > 0 && <section className="day-panel-section">
+      <div className="day-panel-section-title tone-plan">
+        <ListChecksIcon size={13} strokeWidth={2.1} />
+        <span>Planned Projects</span>
+        <span className="count-label">{plannedProjects.length}</span>
+      </div>
+      <div className="day-panel-items">
+        {plannedProjects.map((entry) => <DayPlannedProjectRow
+          key={entry.projectId}
+          entry={entry}
+          onOpenProjectDetail={onOpenProjectDetail}
+        />)}
+      </div>
+    </section>}
+
     {crossDaySource.length > 0 && <section className="day-panel-section">
       <div className="day-panel-section-title">
         <span>Completed from Other Dates</span>
@@ -550,4 +584,42 @@ export function DayDetailPanel({
       </div>}
     </section>}
   </SidePanel>
+}
+
+const PLAN_STATE_META: Record<DayPlanStatus, { label: string; tone: 'primary' | 'completed' | 'neutral'; iconColor: string }> = {
+  planned: { label: 'Planned', tone: 'primary', iconColor: 'var(--color-primary)' },
+  achieved: { label: 'Achieved', tone: 'completed', iconColor: 'var(--color-completed)' },
+  missed: { label: 'Missed', tone: 'neutral', iconColor: 'var(--color-text-muted)' },
+}
+
+function DayPlannedProjectRow({
+  entry,
+  onOpenProjectDetail,
+}: {
+  entry: DescribedDayPlanItem
+  onOpenProjectDetail: (projectId: string) => void
+}) {
+  const { item, state } = entry
+  const metaStyle = PLAN_STATE_META[state]
+  const parentSummary = formatProjectParentSummary(item.parentPath)
+  const subtitle = [parentSummary, item.shortId].filter(Boolean).join(' · ')
+  const fullPath = [...item.parentPath, item.title].join(' / ')
+
+  return <button
+    type="button"
+    className={`daily-item day-plan-item ${state}`}
+    onClick={() => onOpenProjectDetail(item.projectId)}
+    title={`${metaStyle.label} · ${fullPath}`}
+  >
+    <span className="item-icon" style={{ color: metaStyle.iconColor }} aria-hidden="true">
+      <ListChecksIcon size={13} strokeWidth={2.1} />
+    </span>
+    <span className="item-text">
+      <span className="item-heading">
+        <strong>{item.title}</strong>
+        <Badge tone={metaStyle.tone}>{metaStyle.label}</Badge>
+      </span>
+      {subtitle && <small>{subtitle}</small>}
+    </span>
+  </button>
 }

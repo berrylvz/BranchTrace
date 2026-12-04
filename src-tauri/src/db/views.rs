@@ -3,14 +3,14 @@ use super::repo::{
     reminder_dto, tree_order, ProgressMap,
 };
 use super::settings::get_week_start_day;
-use super::support::{app_today, date_string, parse_date, parse_month};
+use super::support::{app_today, date_string, parse_date, parse_month, query_all};
 use crate::models::{
     ApiError, DailyDayDto, DailyRangeDto, DailyWeekDto, ErrorCode, ItemStatus, MonthCalendarDto,
     MonthDayDto, ProjectDailyItem, ProjectRecord, ReminderDailyItem, ReminderDisplayType,
     ReminderRecord, WeekStartDay,
 };
 use chrono::{Datelike, Duration, NaiveDate};
-use rusqlite::Connection;
+use rusqlite::{params, Connection};
 use std::collections::HashMap;
 
 pub(super) const MAX_DAILY_RANGE_DAYS: i64 = 30;
@@ -23,6 +23,7 @@ pub(super) trait DayReminderBuckets {
 trait DayProjectBuckets {
     fn completed_projects_mut(&mut self) -> &mut Vec<ProjectDailyItem>;
     fn progressed_projects_mut(&mut self) -> &mut Vec<ProjectDailyItem>;
+    fn planned_projects_mut(&mut self) -> &mut Vec<ProjectDailyItem>;
 }
 
 impl DayReminderBuckets for DailyDayDto {
@@ -43,6 +44,10 @@ impl DayProjectBuckets for DailyDayDto {
     fn progressed_projects_mut(&mut self) -> &mut Vec<ProjectDailyItem> {
         &mut self.progressed_projects
     }
+
+    fn planned_projects_mut(&mut self) -> &mut Vec<ProjectDailyItem> {
+        &mut self.planned_projects
+    }
 }
 
 impl DayReminderBuckets for MonthDayDto {
@@ -62,6 +67,10 @@ impl DayProjectBuckets for MonthDayDto {
 
     fn progressed_projects_mut(&mut self) -> &mut Vec<ProjectDailyItem> {
         &mut self.progressed_projects
+    }
+
+    fn planned_projects_mut(&mut self) -> &mut Vec<ProjectDailyItem> {
+        &mut self.planned_projects
     }
 }
 
@@ -181,6 +190,7 @@ fn build_month_grid(
             progressed_project_count: 0,
             completed_projects: Vec::new(),
             progressed_projects: Vec::new(),
+            planned_projects: Vec::new(),
             planned_reminders: Vec::new(),
             cross_day_completed_reminders: Vec::new(),
         });
@@ -239,6 +249,50 @@ fn populate_day_projects<D: DayProjectBuckets>(
                     .push(make_project_daily_item(record, paths, None));
             }
         }
+    }
+}
+
+fn load_plan_entries_between(
+    connection: &Connection,
+    start_date: &str,
+    end_date: &str,
+) -> Result<Vec<(String, String)>, ApiError> {
+    query_all(
+        connection,
+        "SELECT e.project_id, e.plan_date
+         FROM daily_plan_entries e
+         JOIN projects p ON p.id = e.project_id
+         WHERE e.plan_date BETWEEN ?1 AND ?2 AND p.deleted_at IS NULL
+         ORDER BY e.plan_date, e.sort_order, e.project_id",
+        params![start_date, end_date],
+        |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+    )
+}
+
+fn populate_day_plans<D: DayProjectBuckets>(
+    days: &mut [D],
+    day_indexes: &HashMap<String, usize>,
+    records: &[ProjectRecord],
+    paths: &HashMap<String, Vec<String>>,
+    plan_entries: &[(String, String)],
+) {
+    if plan_entries.is_empty() {
+        return;
+    }
+    let by_id: HashMap<&str, &ProjectRecord> = records
+        .iter()
+        .map(|record| (record.id.as_str(), record))
+        .collect();
+    for (project_id, plan_date) in plan_entries {
+        let Some(&index) = day_indexes.get(plan_date) else {
+            continue;
+        };
+        let Some(&record) = by_id.get(project_id.as_str()) else {
+            continue;
+        };
+        days[index]
+            .planned_projects_mut()
+            .push(make_project_daily_item(record, paths, None));
     }
 }
 
@@ -336,11 +390,16 @@ fn build_daily_days_on(
             date: date.clone(),
             completed_projects: Vec::new(),
             progressed_projects: Vec::new(),
+            planned_projects: Vec::new(),
             planned_reminders: Vec::new(),
             overdue_reminders: Vec::new(),
             cross_day_completed_reminders: Vec::new(),
         })
         .collect();
+    let plan_entries = match (dates.first(), dates.last()) {
+        (Some(start), Some(end)) => load_plan_entries_between(connection, start, end)?,
+        _ => Vec::new(),
+    };
     let day_indexes: HashMap<String, usize> = dates
         .into_iter()
         .enumerate()
@@ -349,6 +408,7 @@ fn build_daily_days_on(
     let today_index = day_indexes.get(&today_str).copied();
 
     populate_day_projects(&mut days, &day_indexes, &ordered_records, &progress, &paths);
+    populate_day_plans(&mut days, &day_indexes, &records, &paths, &plan_entries);
 
     let reminders = load_reminder_records(connection)?;
     let mut overdue = bucket_reminders(&mut days, reminders, &today_str, &day_indexes);
@@ -363,7 +423,11 @@ fn build_daily_days_on(
         sort_planned_reminders(&mut day.planned_reminders);
         sort_overdue_reminders(&mut day.overdue_reminders);
         sort_cross_day_completed_reminders(&mut day.cross_day_completed_reminders);
-        apply_short_ids(&mut day.completed_projects, &mut day.progressed_projects);
+        apply_short_ids(
+            &mut day.completed_projects,
+            &mut day.progressed_projects,
+            &mut day.planned_projects,
+        );
     }
 
     Ok((today_str, overdue, days))
@@ -424,11 +488,15 @@ pub(super) fn get_month_calendar_on(
 ) -> Result<MonthCalendarDto, ApiError> {
     let week_start_day = get_week_start_day(connection)?;
     let (grid_start, grid_end, mut days, day_indexes) = build_month_grid(month, week_start_day)?;
+    let grid_start_str = date_string(grid_start);
+    let grid_end_str = date_string(grid_end);
     let records = load_project_records(connection, false)?;
     let ordered_records = tree_order(&records);
     let progress = load_progress_map(connection)?;
     let paths = project_parent_paths(&records)?;
     populate_day_projects(&mut days, &day_indexes, &ordered_records, &progress, &paths);
+    let plan_entries = load_plan_entries_between(connection, &grid_start_str, &grid_end_str)?;
+    populate_day_plans(&mut days, &day_indexes, &records, &paths, &plan_entries);
 
     let today_str = date_string(today);
     let reminders = load_reminder_records(connection)?;
@@ -437,7 +505,11 @@ pub(super) fn get_month_calendar_on(
     for day in &mut days {
         sort_project_daily_items(&mut day.completed_projects);
         sort_project_daily_items(&mut day.progressed_projects);
-        apply_short_ids(&mut day.completed_projects, &mut day.progressed_projects);
+        apply_short_ids(
+            &mut day.completed_projects,
+            &mut day.progressed_projects,
+            &mut day.planned_projects,
+        );
         day.completed_project_count = day.completed_projects.len() as i64;
         day.progressed_project_count = day.progressed_projects.len() as i64;
         sort_planned_reminders(&mut day.planned_reminders);
@@ -447,8 +519,8 @@ pub(super) fn get_month_calendar_on(
 
     Ok(MonthCalendarDto {
         month: month.to_string(),
-        grid_start: date_string(grid_start),
-        grid_end: date_string(grid_end),
+        grid_start: grid_start_str,
+        grid_end: grid_end_str,
         today: today_str,
         overdue_reminders,
         days,
@@ -465,10 +537,12 @@ pub(crate) fn get_month_calendar(
 pub(super) fn apply_short_ids_refs(items: &mut [&mut ProjectDailyItem]) {
     let mut groups: HashMap<(Vec<String>, String), Vec<String>> = HashMap::new();
     for item in items.iter() {
-        groups
+        let ids = groups
             .entry((item.parent_path.clone(), item.title.clone()))
-            .or_default()
-            .push(item.project_id.clone());
+            .or_default();
+        if !ids.contains(&item.project_id) {
+            ids.push(item.project_id.clone());
+        }
     }
     for item in items.iter_mut() {
         let key = (item.parent_path.clone(), item.title.clone());
@@ -498,8 +572,12 @@ pub(super) fn apply_short_ids_refs(items: &mut [&mut ProjectDailyItem]) {
 pub(super) fn apply_short_ids(
     completed: &mut [ProjectDailyItem],
     progressed: &mut [ProjectDailyItem],
+    planned: &mut [ProjectDailyItem],
 ) {
-    let mut refs: Vec<&mut ProjectDailyItem> =
-        completed.iter_mut().chain(progressed.iter_mut()).collect();
+    let mut refs: Vec<&mut ProjectDailyItem> = completed
+        .iter_mut()
+        .chain(progressed.iter_mut())
+        .chain(planned.iter_mut())
+        .collect();
     apply_short_ids_refs(&mut refs);
 }

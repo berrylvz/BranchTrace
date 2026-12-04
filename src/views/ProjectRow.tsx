@@ -25,7 +25,7 @@ import type { ProjectTreeRow } from '../project-tree'
 import { EXPAND_KEYS, PLAN_KEYS, PROJECT_KEYS, TRASH_KEYS } from '../query-keys'
 import { useAppSettingsContext } from '../SettingsContext'
 import type { ActivityTimelineDays, ISODate, ProjectDto } from '../types'
-import { formatMonthDay, formatTrashTimestamp } from '../ui-format'
+import { addDays, formatMonthDay, formatTrashTimestamp } from '../ui-format'
 
 const HALF_TOGGLE = TREE_TOGGLE_WIDTH / 2
 
@@ -34,7 +34,7 @@ export interface DragProjectState {
   parentId: string | null
 }
 
-type ProjectDialog = 'terminal' | 'move' | 'trash'
+type ProjectDialog = 'terminal' | 'move' | 'trash' | 'plan-date'
 
 export function InlineChildRow({
   parent,
@@ -205,6 +205,9 @@ export const ProjectRow = memo(function ProjectRow({
 
   const closeDialog = () => setDialog(null)
   const closeContext = useCallback(() => setContextAnchor(null), [])
+  const restoreContextFocus = useCallback(() => {
+    titleButtonRef.current?.focus({ preventScroll: true })
+  }, [])
   const terminalDate = project.completedDate ?? project.canceledDate ?? ''
   const isTerminal = project.status !== 'active'
   const isArchived = Boolean(project.archivedAt)
@@ -325,6 +328,46 @@ export const ProjectRow = memo(function ProjectRow({
     )
   }
 
+  const submitPlanForDate = (targetDate: ISODate) => {
+    const dateLabel = targetDate === today
+      ? 'Today'
+      : formatMonthDay(targetDate, settings.dateFormat)
+    return onAction(
+      async () => {
+        const existing = await api.getDailyPlan(targetDate)
+        const alreadyPlanned = existing.items.some((item) => item.project.projectId === project.id)
+        if (alreadyPlanned) {
+          return { alreadyPlanned: true as const, date: existing.date }
+        }
+        const plan = await api.addProjectsToPlan(targetDate, [project.id])
+        return { alreadyPlanned: false as const, date: plan.date }
+      },
+      (result) => {
+        if (result.alreadyPlanned) {
+          return `Already planned for ${dateLabel}`
+        }
+        return {
+          message: `Planned for ${dateLabel}`,
+          action: {
+            label: 'Undo',
+            undoTitle: 'Add to Plan',
+            onClick: () => void onAction(
+              () => api.removeProjectFromPlan(result.date, project.id),
+              `Removed from ${dateLabel}'s plan`,
+              { key: 'undo', invalidate: PLAN_KEYS },
+            ),
+            redo: () => void onAction(
+              () => api.addProjectsToPlan(result.date, [project.id]),
+              `Planned for ${dateLabel}`,
+              { key: 'undo', invalidate: PLAN_KEYS },
+            ),
+          },
+        }
+      },
+      { key: `${rowPrefix}plan-date`, invalidate: PLAN_KEYS },
+    )
+  }
+
   const menuItems = [
     { label: 'View Activity & Details', onSelect: () => onOpenDetail(project.id) },
     ...(project.plannedToday
@@ -338,6 +381,12 @@ export const ProjectRow = memo(function ProjectRow({
           onSelect: toggleTodayPlan,
         }]
         : []),
+    ...(project.status === 'active'
+      ? [{
+        label: 'Plan for Date…',
+        onSelect: () => setDialog('plan-date'),
+      }]
+      : []),
     ...(project.status === 'active'
       ? [
         {
@@ -428,7 +477,7 @@ export const ProjectRow = memo(function ProjectRow({
     data-project-id={project.id}
   >
     <div
-      className={`project-row ${project.status} ${isArchived ? 'is-archived' : ''} ${depth === 0 ? 'project-root' : ''} ${isSelected ? 'is-selected' : ''} ${isLocated ? 'is-located' : ''} ${isAncestorContext ? 'is-ancestor-context' : ''} ${isDragging ? 'is-dragging' : ''} ${rowBusy ? 'is-pending' : ''}`}
+      className={`project-row ${project.status} ${isArchived ? 'is-archived' : ''} ${depth === 0 ? 'project-root' : ''} ${isSelected ? 'is-selected' : ''} ${contextAnchor ? 'is-context-target' : ''} ${isLocated ? 'is-located' : ''} ${isAncestorContext ? 'is-ancestor-context' : ''} ${isDragging ? 'is-dragging' : ''} ${rowBusy ? 'is-pending' : ''}`}
       onKeyDown={(event) => {
         if (editingTitle || isEditableElement(event.target)) return
         if (event.key === 'F2') {
@@ -630,11 +679,22 @@ export const ProjectRow = memo(function ProjectRow({
               onClick={() => onStartAddChild(project.id)}
             ><PlusIcon size={15} /></button>
           </Tooltip>}
-          <ActionMenu label={`More actions for ${project.title}`} items={menuItems} disabled={rowBusy} contextAnchor={contextAnchor} onContextClose={closeContext} />
+          <ActionMenu label={`More actions for ${project.title}`} items={menuItems} disabled={rowBusy} contextAnchor={contextAnchor} onContextClose={closeContext} onContextRestoreFocus={restoreContextFocus} />
         </div>
       </div>
     </div>
 
+    {dialog === 'plan-date' && <FormDialog
+      title="Plan for Date"
+      label="Plan Date"
+      kind="date"
+      initialValue={addDays(today, 1)}
+      min={today}
+      submitLabel="Add to Plan"
+      description={`Add “${project.title}” to the daily plan for the selected day.`}
+      onClose={closeDialog}
+      onSubmit={submitPlanForDate}
+    />}
     {dialog === 'terminal' && <FormDialog title="Edit End Date" label={project.status === 'completed' ? 'Completed Date' : 'Canceled Date'} kind="date" initialValue={terminalDate} max={today} onClose={closeDialog} onSubmit={(value) => onAction(() => api.updateProjectTerminalDate(project.id, value, project.version), 'End date updated', { key: `${rowPrefix}terminal`, invalidate: PROJECT_KEYS })} />}
     {dialog === 'move' && <MoveProjectDialog project={project} projects={projects} onClose={closeDialog} onSubmit={(targetParentId) => onAction(() => api.moveProject(project.id, targetParentId, project.version), 'Project moved', { key: `${rowPrefix}move`, invalidate: PROJECT_KEYS })} />}
     {dialog === 'trash' && <ProjectTrashDialog project={project} onAction={onAction} onClose={closeDialog} />}

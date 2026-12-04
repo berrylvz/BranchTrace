@@ -11,6 +11,7 @@ import {
   CalendarRangeIcon,
   CheckIcon,
   ClockAlertIcon,
+  ListChecksIcon,
   PlusIcon,
   ReminderIcon,
   SlidersIcon,
@@ -22,7 +23,12 @@ import type { ActionRunner } from '../components/ui'
 import { useGlobalShortcut, usePeriodNavigationShortcuts } from '../hooks/useGlobalShortcut'
 import { formatShortcut } from '../platform'
 import type { DesktopOs } from '../platform'
-import { loadMonthPresentation, saveMonthPresentation } from '../preferences'
+import {
+  loadMonthPresentation,
+  loadShowMonthPlans,
+  saveMonthPresentation,
+  saveShowMonthPlans,
+} from '../preferences'
 import type { MonthPresentation } from '../preferences'
 import { REMINDER_KEYS } from '../query-keys'
 import {
@@ -58,6 +64,11 @@ const DISPLAY_MODE_OPTIONS: readonly { value: CalendarDisplayMode; label: string
   { value: 'both', label: 'Both', title: 'Show planned dates and actual completion dates' },
   { value: 'planned', label: 'Planned', title: 'Show reminders on their scheduled date only' },
   { value: 'actual', label: 'Actual', title: 'Show completed reminders on their actual completion date' },
+]
+
+const SHOW_PLANS_OPTIONS: readonly { value: 'show' | 'hide'; label: string; title: string }[] = [
+  { value: 'show', label: 'Show', title: 'Show daily planned projects in month cells' },
+  { value: 'hide', label: 'Hide', title: 'Hide daily planned projects in month cells' },
 ]
 
 const ACTIVITY_LEGEND = [
@@ -108,6 +119,7 @@ export function CalendarView({
   const { settings, updateSettings } = useAppSettingsContext()
   const [quickDate, setQuickDate] = useState(today)
   const [monthPresentation, setMonthPresentation] = useState(loadMonthPresentation)
+  const [showPlans, setShowPlans] = useState(loadShowMonthPlans)
   const displayMode = settings.defaultMonthDisplayMode
   const [activeDayDate, setActiveDayDate] = useState<ISODate | null>(null)
   const [clampedNotice, setClampedNotice] = useState(false)
@@ -230,6 +242,11 @@ export function CalendarView({
     saveMonthPresentation(next)
   }
 
+  const handleShowPlansChange = (next: boolean) => {
+    setShowPlans(next)
+    saveShowMonthPlans(next)
+  }
+
   const creatingQuick = pendingKey === 'calendar:quick-create'
   const isCurrentPeriod = mode === 'month'
     ? Boolean(month && currentMonth && month === currentMonth)
@@ -279,8 +296,10 @@ export function CalendarView({
         {mode === 'month' && <CalendarDisplayOptionsPopover
           presentation={monthPresentation}
           displayMode={displayMode}
+          showPlans={showPlans}
           onPresentationChange={handleMonthPresentationChange}
           onDisplayModeChange={handleDisplayModeChange}
+          onShowPlansChange={handleShowPlansChange}
         />}
 
         <QuickReminderPopover
@@ -311,6 +330,7 @@ export function CalendarView({
           activeDayDate={activeDayDate}
           presentation={monthPresentation}
           displayMode={displayMode}
+          showPlans={showPlans}
           pendingKey={pendingKey}
           onSelectDay={selectDay}
           onOpenProjectDetail={onOpenProjectDetail}
@@ -541,13 +561,17 @@ function QuickReminderPopover({
 function CalendarDisplayOptionsPopover({
   presentation,
   displayMode,
+  showPlans,
   onPresentationChange,
   onDisplayModeChange,
+  onShowPlansChange,
 }: {
   presentation: MonthPresentation
   displayMode: CalendarDisplayMode
+  showPlans: boolean
   onPresentationChange: (next: MonthPresentation) => void
   onDisplayModeChange: (next: CalendarDisplayMode) => void
+  onShowPlansChange: (next: boolean) => void
 }) {
   const [open, setOpen] = useState(false)
   const [position, setPosition] = useState<{ top: number; left: number } | null>(null)
@@ -594,7 +618,7 @@ function CalendarDisplayOptionsPopover({
     }
   }, [open, close])
 
-  const hasCustomOptions = presentation !== 'event' || displayMode !== 'both'
+  const hasCustomOptions = presentation !== 'event' || displayMode !== 'both' || !showPlans
 
   return <>
     <Tooltip content="Display options & legend" disabled={open}>
@@ -653,6 +677,16 @@ function CalendarDisplayOptionsPopover({
         />
       </div>}
 
+      {presentation === 'event' && <div className="calendar-display-group">
+        <span className="calendar-display-label">Project Plans</span>
+        <SegmentedControl
+          label="Project plans"
+          value={showPlans ? 'show' : 'hide'}
+          options={SHOW_PLANS_OPTIONS}
+          onChange={(next) => onShowPlansChange(next === 'show')}
+        />
+      </div>}
+
       <div className="calendar-display-legend" aria-label="Calendar legend">
         {presentation === 'activity' ? <>
           <span className="calendar-display-label">Projects Progressed</span>
@@ -666,6 +700,7 @@ function CalendarDisplayOptionsPopover({
           <span className="calendar-display-label">Legend</span>
           <div className="calendar-legend-items">
             <span className="calendar-legend-item reminder"><ReminderIcon size={11} strokeWidth={2} />Reminders</span>
+            <span className="calendar-legend-item plan"><ListChecksIcon size={11} strokeWidth={2.1} />Plan</span>
             <span className="calendar-legend-item completed"><CheckIcon size={11} strokeWidth={2.4} />Completed</span>
             <span className="calendar-legend-item progress"><TrendingUpIcon size={11} strokeWidth={2.1} />Progress</span>
             <span className="calendar-legend-item overdue"><ClockAlertIcon size={11} strokeWidth={2} />Overdue</span>

@@ -24,8 +24,11 @@ export function applyShortIdsToList(all: ProjectDailyItem[]) {
   for (const item of all) {
     const key = JSON.stringify([item.parentPath, item.title])
     const list = groups.get(key)
-    if (list) list.push(item.projectId)
-    else groups.set(key, [item.projectId])
+    if (list) {
+      if (!list.includes(item.projectId)) list.push(item.projectId)
+    } else {
+      groups.set(key, [item.projectId])
+    }
   }
   for (const item of all) {
     const ids = groups.get(JSON.stringify([item.parentPath, item.title]))
@@ -44,8 +47,12 @@ export function applyShortIdsToList(all: ProjectDailyItem[]) {
   }
 }
 
-function applyShortIds(completed: ProjectDailyItem[], progressed: ProjectDailyItem[]) {
-  applyShortIdsToList([...completed, ...progressed])
+function applyShortIds(
+  completed: ProjectDailyItem[],
+  progressed: ProjectDailyItem[],
+  planned: ProjectDailyItem[],
+) {
+  applyShortIdsToList([...completed, ...progressed, ...planned])
 }
 
 export function comparePlanned(a: ReminderDailyItem, b: ReminderDailyItem) {
@@ -105,20 +112,27 @@ const MAX_DAILY_RANGE_DAYS = 30
 
 function populateProjectsForDays(
   state: MockState,
-  days: { completedProjects: ProjectDailyItem[]; progressedProjects: ProjectDailyItem[] }[],
+  days: {
+    date: string
+    completedProjects: ProjectDailyItem[]
+    progressedProjects: ProjectDailyItem[]
+    plannedProjects: ProjectDailyItem[]
+  }[],
   index: Map<string, number>,
 ) {
   const activeProjects = treeOrder(state.projects.filter((project) => !projectIsTrashed(project, state)))
   const byId = new Map(activeProjects.map((item) => [item.id, item]))
+  const baseById = new Map<string, ProjectDailyItem>()
   for (const project of activeProjects) {
     const progressDates = sortedDates(state.progress[project.id])
-    const base = {
+    const base: ProjectDailyItem = {
       projectId: project.id,
       title: project.title,
       parentPath: buildParentPath(project, byId),
       shortId: null,
       status: project.status,
     }
+    baseById.set(project.id, base)
     if (project.status === 'completed' && project.completedDate && index.has(project.completedDate)) {
       const day = days[index.get(project.completedDate)!]
       day.completedProjects.push({ ...base, progressedSameDay: progressDates.includes(project.completedDate) })
@@ -131,10 +145,19 @@ function populateProjectsForDays(
       }
     }
   }
+  const dailyPlans = state.dailyPlans ?? {}
   for (const day of days) {
+    const entries = [...(dailyPlans[day.date] ?? [])].sort(
+      (a, b) => a.sortOrder - b.sortOrder || a.projectId.localeCompare(b.projectId),
+    )
+    for (const entry of entries) {
+      const base = baseById.get(entry.projectId)
+      if (!base) continue
+      day.plannedProjects.push({ ...base })
+    }
     day.completedProjects.sort((a, b) => a.title.localeCompare(b.title) || a.projectId.localeCompare(b.projectId))
     day.progressedProjects.sort((a, b) => a.title.localeCompare(b.title) || a.projectId.localeCompare(b.projectId))
-    applyShortIds(day.completedProjects, day.progressedProjects)
+    applyShortIds(day.completedProjects, day.progressedProjects, day.plannedProjects)
   }
 }
 
@@ -146,6 +169,7 @@ function buildDailyDays(
     date,
     completedProjects: [],
     progressedProjects: [],
+    plannedProjects: [],
     plannedReminders: [],
     overdueReminders: [],
     crossDayCompletedReminders: [],
@@ -228,6 +252,7 @@ function buildMonthCalendar(state: MockState, month: string): MonthCalendarDto {
       progressedProjectCount: 0,
       completedProjects: [],
       progressedProjects: [],
+      plannedProjects: [],
       plannedReminders: [],
       crossDayCompletedReminders: [],
     })
