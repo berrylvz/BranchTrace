@@ -1,7 +1,7 @@
 use super::repo::{
-    is_project_planned_on_date, load_planned_project_ids_on_date, load_progress_map,
-    load_project_progress_dates, load_project_progress_month, load_project_records,
-    next_project_sort, project_dto, project_dto_by_id, project_dto_from_dates, project_parent_path,
+    load_planned_project_ids_on_date, load_progress_map, load_project_progress_dates,
+    load_project_progress_month, load_project_records, load_upcoming_plan_dates, next_project_sort,
+    project_dto, project_dto_by_id, project_dto_from_dates, project_parent_path,
     project_record_by_id, require_project, require_project_version, tree_order,
 };
 use super::settings::validate_completed_project_auto_archive_days;
@@ -77,11 +77,13 @@ pub(crate) fn get_project_detail(
     let dates = load_project_progress_dates(connection, project_id)?;
     let parent_path = project_parent_path(record, &by_id)?;
     let today_str = date_string(app_today(connection));
-    let planned_today = is_project_planned_on_date(connection, project_id, &today_str)?;
+    let upcoming_plan_dates = load_upcoming_plan_dates(connection, project_id, &today_str)?;
+    let planned_today = upcoming_plan_dates.iter().any(|date| date == &today_str);
     Ok(ProjectDetailDto {
         project: project_dto_from_dates(record, &dates, &today_str, planned_today),
         parent_path,
         progress_dates: dates,
+        upcoming_plan_dates,
     })
 }
 

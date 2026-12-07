@@ -911,6 +911,48 @@
   color: var(--color-text-secondary);
   font-weight: 500;
 }
+.plan-date-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.plan-date-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 4px 2px 8px;
+  border-radius: var(--radius-sm);
+  color: var(--color-primary);
+  background: var(--color-primary-soft);
+  font-size: var(--font-size-sm);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.plan-date-chip.is-pending { opacity: .6; }
+.plan-date-chip-remove {
+  display: inline-grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: inherit;
+  opacity: .72;
+  cursor: pointer;
+  transition: background-color var(--transition-fast), color var(--transition-fast), opacity var(--transition-fast);
+}
+.plan-date-chip-remove:hover:not(:disabled) {
+  opacity: 1;
+  color: var(--color-danger);
+  background: var(--color-danger-soft);
+}
+.plan-date-chip-remove:disabled {
+  cursor: default;
+  opacity: .4;
+}
+
 .date-chips { display: flex; flex-wrap: wrap; gap: 5px; }
 .date-chips time {
   padding: 2px 8px;

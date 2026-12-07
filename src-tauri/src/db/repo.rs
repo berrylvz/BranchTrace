@@ -250,6 +250,19 @@ pub(super) fn is_project_planned_on_date(
     Ok(exists != 0)
 }
 
+pub(super) fn load_upcoming_plan_dates(
+    connection: &Connection,
+    project_id: &str,
+    from_date: &str,
+) -> Result<Vec<String>, ApiError> {
+    query_all(
+        connection,
+        "SELECT plan_date FROM daily_plan_entries WHERE project_id=?1 AND plan_date>=?2 ORDER BY plan_date ASC",
+        params![project_id, from_date],
+        |row| row.get::<_, String>(0),
+    )
+}
+
 pub(super) fn project_dto_from_dates(
     record: &ProjectRecord,
     dates: &[String],

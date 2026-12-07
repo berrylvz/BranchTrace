@@ -193,6 +193,7 @@ export interface ProjectDto {
 export interface ProjectDetailDto extends ProjectDto {
   parentPath: string[]
   progressDates: ISODate[]
+  upcomingPlanDates: ISODate[]
 }
 
 export interface ReminderDto {

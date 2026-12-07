@@ -977,6 +977,32 @@
   border-radius: var(--radius-md);
 }
 
+.day-plan-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 4px;
+}
+.day-plan-row.is-pending { opacity: .6; }
+.day-plan-row .day-plan-item {
+  flex: 1;
+  min-width: 0;
+}
+.day-plan-remove-btn {
+  flex: 0 0 auto;
+  margin-top: 2px;
+  width: 28px;
+  height: 28px;
+  opacity: .65;
+}
+.day-plan-row:hover .day-plan-remove-btn,
+.day-plan-row:focus-within .day-plan-remove-btn {
+  opacity: 1;
+}
+.day-plan-remove-btn:hover:not(:disabled) {
+  color: var(--color-danger);
+  background: var(--color-danger-soft);
+}
+
 .day-plan-item.missed .item-heading strong {
   color: var(--color-text-secondary);
   text-decoration: line-through;

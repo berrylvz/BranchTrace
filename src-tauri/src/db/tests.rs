@@ -1843,6 +1843,63 @@ fn hard_delete_project_cascades_plan_entries() {
 }
 
 #[test]
+fn project_detail_lists_upcoming_plan_dates_and_updates_on_removal() {
+    let mut connection = test_connection();
+    let today = app_today(&connection);
+    let yesterday = today - Duration::days(1);
+    let tomorrow = today + Duration::days(1);
+    let next_week = today + Duration::days(7);
+
+    let p = create_project(&mut connection, "Planned Subproject", None).unwrap();
+
+    // Past plan entry should not appear in upcoming_plan_dates.
+    add_projects_to_plan_on(
+        &mut connection,
+        Some(date_string(yesterday)),
+        vec![p.id.clone()],
+        yesterday,
+    )
+    .unwrap();
+    // Add future dates out of order plus today.
+    add_projects_to_plan_on(
+        &mut connection,
+        Some(date_string(next_week)),
+        vec![p.id.clone()],
+        today,
+    )
+    .unwrap();
+    add_projects_to_plan_on(&mut connection, None, vec![p.id.clone()], today).unwrap();
+    add_projects_to_plan_on(
+        &mut connection,
+        Some(date_string(tomorrow)),
+        vec![p.id.clone()],
+        today,
+    )
+    .unwrap();
+
+    let detail = get_project_detail(&connection, &p.id).unwrap();
+    assert!(detail.project.planned_today);
+    assert_eq!(
+        detail.upcoming_plan_dates,
+        vec![
+            date_string(today),
+            date_string(tomorrow),
+            date_string(next_week),
+        ]
+    );
+
+    // Removing a future planned date updates upcoming_plan_dates while keeping others.
+    remove_project_from_plan_on(&mut connection, Some(date_string(tomorrow)), &p.id, today)
+        .unwrap();
+    let updated = get_project_detail(&connection, &p.id).unwrap();
+    assert!(updated.project.planned_today);
+    assert_eq!(
+        updated.upcoming_plan_dates,
+        vec![date_string(today), date_string(next_week)]
+    );
+}
+
+#[test]
 fn reorder_daily_plan_requires_exact_id_set_and_persists_group_order() {
     let path =
         std::env::temp_dir().join(format!("branchtrace-plan-order-{}.sqlite3", Uuid::new_v4()));

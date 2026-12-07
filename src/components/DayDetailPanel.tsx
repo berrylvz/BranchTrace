@@ -7,7 +7,7 @@ import type { DropPosition } from '../constants'
 import { describeDayPlans } from '../monthly-layout'
 import type { DayPlanStatus, DescribedDayPlanItem } from '../monthly-layout'
 import { computeReorderedIds } from '../project-tree'
-import { REMINDER_KEYS, TRASH_KEYS } from '../query-keys'
+import { PLAN_KEYS, REMINDER_KEYS, TRASH_KEYS } from '../query-keys'
 import { formatProjectParentSummary } from '../range-summary'
 import { useAppSettingsContext } from '../SettingsContext'
 import type { DailyDayDto, ISODate, MonthDayDto, ReminderDailyItem } from '../types'
@@ -539,7 +539,11 @@ export function DayDetailPanel({
         {plannedProjects.map((entry) => <DayPlannedProjectRow
           key={entry.projectId}
           entry={entry}
+          date={date}
+          editable={canAdd}
+          pendingKey={pendingKey}
           onOpenProjectDetail={onOpenProjectDetail}
+          onAction={onAction}
         />)}
       </div>
     </section>}
@@ -594,32 +598,76 @@ const PLAN_STATE_META: Record<DayPlanStatus, { label: string; tone: 'primary' | 
 
 function DayPlannedProjectRow({
   entry,
+  date,
+  editable,
+  pendingKey,
   onOpenProjectDetail,
+  onAction,
 }: {
   entry: DescribedDayPlanItem
+  date: ISODate
+  editable: boolean
+  pendingKey: string | null
   onOpenProjectDetail: (projectId: string) => void
+  onAction: ActionRunner
 }) {
   const { item, state } = entry
   const metaStyle = PLAN_STATE_META[state]
   const parentSummary = formatProjectParentSummary(item.parentPath)
   const subtitle = [parentSummary, item.shortId].filter(Boolean).join(' · ')
   const fullPath = [...item.parentPath, item.title].join(' / ')
+  const removePending = pendingKey === `plan:${item.projectId}:remove`
 
-  return <button
-    type="button"
-    className={`daily-item day-plan-item ${state}`}
-    onClick={() => onOpenProjectDetail(item.projectId)}
-    title={`${metaStyle.label} · ${fullPath}`}
-  >
-    <span className="item-icon" style={{ color: metaStyle.iconColor }} aria-hidden="true">
-      <ListChecksIcon size={13} strokeWidth={2.1} />
-    </span>
-    <span className="item-text">
-      <span className="item-heading">
-        <strong>{item.title}</strong>
-        <Badge tone={metaStyle.tone}>{metaStyle.label}</Badge>
+  const removeFromPlan = () => {
+    void onAction(
+      () => api.removeProjectFromPlan(date, item.projectId),
+      () => ({
+        message: 'Removed from daily plan',
+        action: item.status === 'active' ? {
+          label: 'Undo',
+          undoTitle: 'Remove from Plan',
+          onClick: () => void onAction(
+            () => api.addProjectsToPlan(date, [item.projectId]),
+            'Restored to daily plan',
+            { key: 'undo', invalidate: PLAN_KEYS },
+          ),
+          redo: () => void onAction(
+            () => api.removeProjectFromPlan(date, item.projectId),
+            'Removed from daily plan',
+            { key: 'undo', invalidate: PLAN_KEYS },
+          ),
+        } : undefined,
+      }),
+      { key: `plan:${item.projectId}:remove`, invalidate: PLAN_KEYS },
+    )
+  }
+
+  return <div className={`day-plan-row ${removePending ? 'is-pending' : ''}`}>
+    <button
+      type="button"
+      className={`daily-item day-plan-item ${state}`}
+      onClick={() => onOpenProjectDetail(item.projectId)}
+      title={`${metaStyle.label} · ${fullPath}`}
+    >
+      <span className="item-icon" style={{ color: metaStyle.iconColor }} aria-hidden="true">
+        <ListChecksIcon size={13} strokeWidth={2.1} />
       </span>
-      {subtitle && <small>{subtitle}</small>}
-    </span>
-  </button>
+      <span className="item-text">
+        <span className="item-heading">
+          <strong>{item.title}</strong>
+          <Badge tone={metaStyle.tone}>{metaStyle.label}</Badge>
+        </span>
+        {subtitle && <small>{subtitle}</small>}
+      </span>
+    </button>
+    {editable && <Tooltip content="Remove from plan" disabled={removePending || pendingKey !== null}>
+      <button
+        type="button"
+        className="icon-button day-plan-remove-btn"
+        disabled={removePending || pendingKey !== null}
+        aria-label={`Remove ${item.title} from plan`}
+        onClick={removeFromPlan}
+      ><CloseIcon size={13} /></button>
+    </Tooltip>}
+  </div>
 }

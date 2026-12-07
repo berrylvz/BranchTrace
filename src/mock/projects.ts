@@ -232,10 +232,16 @@ export const projectHandlers: Record<string, MockCommandHandler> = {
     const project = activeProjects.find((item) => item.id === id)
     if (!project) mockFail('NOT_FOUND', 'Project not found')
     const byId = new Map(activeProjects.map((item) => [item.id, item]))
+    const today = mockToday(state)
+    const upcomingPlanDates = Object.entries(state.dailyPlans ?? {})
+      .filter(([date, entries]) => date >= today && entries.some((entry) => entry.projectId === id))
+      .map(([date]) => date)
+      .sort()
     return {
       ...projectDto(project, state),
       parentPath: buildParentPath(project, byId),
       progressDates: sortedDates(state.progress[id]),
+      upcomingPlanDates,
     }
   },
 

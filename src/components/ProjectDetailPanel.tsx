@@ -8,9 +8,9 @@ import { useAppSettingsContext } from '../SettingsContext'
 import type { ISODate, ProjectDetailDto, ProjectDto } from '../types'
 import { formatFullDate, formatShortDate, formatTrashTimestamp, groupProgressDatesByMonth } from '../ui-format'
 import { ActivityTimeline } from './ActivityTimeline'
-import { ArchiveIcon, ArchiveRestoreIcon, CalendarIcon, CheckIcon, ListChecksIcon, LocateIcon, PlusIcon, TrashIcon } from './icons'
+import { ArchiveIcon, ArchiveRestoreIcon, CalendarIcon, CheckIcon, CloseIcon, ListChecksIcon, LocateIcon, PlusIcon, TrashIcon } from './icons'
 import { MoveProjectDialog } from './MoveProjectDialog'
-import { Badge, ConfirmDialog, FormDialog, LoadError, SidePanel, StatusIcon } from './ui'
+import { Badge, ConfirmDialog, FormDialog, LoadError, SidePanel, StatusIcon, Tooltip } from './ui'
 import type { ActionRunner } from './ui'
 
 type DetailDialog = 'terminal' | 'move' | 'trash'
@@ -251,6 +251,56 @@ export function ProjectDetailPanel({
             <TrashIcon size={13} /><span>Trash</span>
           </button>
         </div>
+
+        {detail.upcomingPlanDates.length > 0 && <section className="detail-section">
+          <div className="detail-section-header">
+            <h3>Planned Dates</h3>
+            <span className="count-label">{detail.upcomingPlanDates.length} {detail.upcomingPlanDates.length === 1 ? 'day' : 'days'}</span>
+          </div>
+          <div className="plan-date-chips">
+            {detail.upcomingPlanDates.map((planDate) => {
+              const isTodayPlan = planDate === today
+              const dateLabel = isTodayPlan ? 'Today' : formatShortDate(planDate, settings.dateFormat)
+              const fullLabel = formatFullDate(planDate, settings.dateFormat)
+              const removeKey = `${rowPrefix}unplan:${planDate}`
+              const removing = pendingKey === removeKey
+              return <span key={planDate} className={`plan-date-chip ${removing ? 'is-pending' : ''}`}>
+                <time dateTime={planDate} title={fullLabel}>{dateLabel}</time>
+                <Tooltip content={`Remove from ${isTodayPlan ? 'Today\'s' : `${dateLabel}'s`} plan`} disabled={busy || pendingKey !== null}>
+                  <button
+                    type="button"
+                    className="plan-date-chip-remove"
+                    disabled={busy || pendingKey !== null}
+                    aria-label={`Remove from plan on ${fullLabel}`}
+                    onClick={() => void onAction(
+                      () => api.removeProjectFromPlan(planDate, detail.id),
+                      () => ({
+                        message: `Removed from ${isTodayPlan ? 'Today\'s' : `${dateLabel}'s`} plan`,
+                        action: detail.status === 'active' ? {
+                          label: 'Undo',
+                          undoTitle: 'Remove from Plan',
+                          onClick: () => void onAction(
+                            () => api.addProjectsToPlan(planDate, [detail.id]),
+                            `Restored to ${isTodayPlan ? 'Today\'s' : `${dateLabel}'s`} plan`,
+                            { key: 'undo', invalidate: PLAN_KEYS },
+                          ),
+                          redo: () => void onAction(
+                            () => api.removeProjectFromPlan(planDate, detail.id),
+                            `Removed from ${isTodayPlan ? 'Today\'s' : `${dateLabel}'s`} plan`,
+                            { key: 'undo', invalidate: PLAN_KEYS },
+                          ),
+                        } : undefined,
+                      }),
+                      { key: removeKey, invalidate: PLAN_KEYS },
+                    )}
+                  >
+                    <CloseIcon size={11} />
+                  </button>
+                </Tooltip>
+              </span>
+            })}
+          </div>
+        </section>}
 
         <section className="detail-section">
           <div className="detail-section-header">

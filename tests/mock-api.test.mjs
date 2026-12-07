@@ -410,6 +410,15 @@ test('daily plan mock commands enforce date/status guards, reorder, carry-over, 
   assert.equal(carried.carriedCount, 1)
   assert.deepEqual(carried.plan.items.map((i) => i.project.projectId), [p2.id])
 
+  // Project detail exposes sorted upcomingPlanDates and updates when future plan is removed.
+  const nextWeek = shiftDate(today, 7)
+  await api.addProjectsToPlan(nextWeek, [p2.id])
+  const detailBefore = await api.getProjectDetail(p2.id)
+  assert.deepEqual(detailBefore.upcomingPlanDates, [today, tomorrow, nextWeek])
+  await api.removeProjectFromPlan(tomorrow, p2.id)
+  const detailAfter = await api.getProjectDetail(p2.id)
+  assert.deepEqual(detailAfter.upcomingPlanDates, [today, nextWeek])
+
   // Remove from today's plan updates plannedToday.
   await api.removeProjectFromPlan(today, p1.id)
   assert.equal((await api.getProjectTree()).find((p) => p.id === p1.id).plannedToday, false)

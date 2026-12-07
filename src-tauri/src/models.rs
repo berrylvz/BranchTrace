@@ -576,6 +576,7 @@ pub struct ProjectDetailDto {
     pub project: ProjectDto,
     pub parent_path: Vec<String>,
     pub progress_dates: Vec<String>,
+    pub upcoming_plan_dates: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
