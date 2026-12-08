@@ -8,6 +8,7 @@ import { Sidebar } from './components/Sidebar'
 import type { SidebarSection } from './components/Sidebar'
 import { AppErrorBoundary, errorMessage, isEditableElement, LoadError, Tooltip } from './components/ui'
 import type { ActionRunner, NoticeConfig } from './components/ui'
+import { isPlanItemLogged } from './daily-plan'
 import { useAppUpdater } from './hooks/useAppUpdater'
 import { useGlobalShortcut } from './hooks/useGlobalShortcut'
 import { useUndoStack } from './hooks/useUndoStack'
@@ -32,7 +33,7 @@ import {
 } from './preferences'
 import type { SettingsPaneId } from './preferences'
 import type { ProjectFilter } from './project-filters'
-import { ALL_QUERY_KEYS, CALENDAR_PREF_KEYS, PROJECT_KEYS, SETTINGS_KEYS } from './query-keys'
+import { ALL_QUERY_KEYS, CALENDAR_PREF_KEYS, SETTINGS_KEYS } from './query-keys'
 import { buildRangePreset } from './range-summary'
 import type { DateRangeBounds } from './range-summary'
 import { SettingsProvider } from './SettingsContext'
@@ -391,24 +392,12 @@ function AppShell() {
           ? defaultRange
           : currentRange
       ))
-      const rollover = previous.timeZoneId === current.timeZoneId
-        && current.today > previous.today
-        && effectiveSettings.completedProjectAutoArchiveDays > 0
-      const invalidateViews = () => Promise.all(
+      void Promise.all(
         ['projectTree', 'dailyWeek', 'dailyRange', 'monthCalendar', 'dailyPlan', 'projectDetail', 'projectProgressMonth', 'completedArchivePreview', 'storageInfo']
           .map((key) => client.invalidateQueries({ queryKey: [key] })),
       )
-      if (rollover) {
-        void api
-          .archiveExpiredCompletedProjects(effectiveSettings.completedProjectAutoArchiveDays)
-          .catch(() => undefined)
-          .finally(() => {
-            void Promise.all(PROJECT_KEYS.map((key) => client.invalidateQueries({ queryKey: [key] })))
-          })
-      }
-      void invalidateViews()
     }
-  }, [clock.data, client, effectiveSettings.defaultRangePreset, effectiveSettings.completedProjectAutoArchiveDays])
+  }, [clock.data, client, effectiveSettings.defaultRangePreset])
 
   useEffect(() => {
     const syncClock = () => {
@@ -839,7 +828,7 @@ function AppShell() {
   const activeProjectCount = projectList.filter((project) => !project.archivedAt).length
   const archivedProjectCount = projectList.filter((project) => Boolean(project.archivedAt)).length
   const todayPlanSummary = dailyPlan.data && dailyPlan.data.items.length > 0
-    ? `${dailyPlan.data.items.filter((item) => item.progressedOnDate).length}/${dailyPlan.data.items.length}`
+    ? `${dailyPlan.data.items.filter(isPlanItemLogged).length}/${dailyPlan.data.items.length}`
     : null
   const calendarProject = projectList.find((project) => project.id === calendarProjectId)
   const effectiveTimeZoneId = clock.data?.timeZoneId ?? resolveEffectiveTimeZone(effectiveSettings.timeZone)
@@ -1030,6 +1019,7 @@ function AppShell() {
         </main>
 
         {selectedProjectId && <ProjectDetailPanel
+          key={selectedProjectId}
           detail={detail.data}
           projects={projectList}
           loading={detail.isLoading}

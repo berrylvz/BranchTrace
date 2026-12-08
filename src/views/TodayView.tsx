@@ -18,7 +18,7 @@ import { Badge, DateNavigator, EmptyState, StatusIcon, Tooltip } from '../compon
 import type { ActionRunner } from '../components/ui'
 import { STATUS_TEXT } from '../constants'
 import type { DropPosition } from '../constants'
-import { DAILY_PLAN_FOCUS_LIMIT, derivePlanItemState, summarizePlan } from '../daily-plan'
+import { DAILY_PLAN_FOCUS_LIMIT, derivePlanItemState, isPlanItemLogged, summarizePlan } from '../daily-plan'
 import { useGlobalShortcut, usePeriodNavigationShortcuts } from '../hooks/useGlobalShortcut'
 import { formatShortcut } from '../platform'
 import type { DesktopOs } from '../platform'
@@ -127,8 +127,8 @@ export function TodayView({
 
   const planItems = plan?.items ?? []
   const planSections = [
-    { label: 'Unlogged', items: planItems.filter((item) => !item.progressedOnDate) },
-    { label: 'Logged', items: planItems.filter((item) => item.progressedOnDate) },
+    { label: 'Unlogged', items: planItems.filter((item) => !isPlanItemLogged(item)) },
+    { label: 'Logged', items: planItems.filter(isPlanItemLogged) },
   ]
   const reminders = plan?.reminders ?? []
   const pendingReminders = reminders.filter((item) => item.reminder.status === 'active')
@@ -280,7 +280,7 @@ export function TodayView({
       </div>
 
       <div className="page-toolbar-actions">
-        {summary.planned > 0 && <Tooltip content={`${summary.achieved} of ${summary.planned} planned projects logged progress on ${date}`}>
+        {summary.planned > 0 && <Tooltip content={`${summary.achieved} of ${summary.planned} planned projects are logged. Completed projects count toward this total.`}>
           <div className="today-log-pill">
             <span className="today-log-bar" aria-hidden="true">
               <span className="today-log-fill" style={{ width: `${summary.rate ?? 0}%` }} />
@@ -660,7 +660,7 @@ function PlanItemRow({
           : <><PlusIcon size={12} strokeWidth={2.2} /><span>Log</span></>}
       </button> : state === 'achieved' ? <Badge tone="progress">Logged</Badge>
         : state === 'missed' ? <Badge tone="danger">Missed</Badge>
-          : state === 'closed' ? <Badge tone={project.status === 'completed' ? 'completed' : 'canceled'}>{STATUS_TEXT[project.status]}</Badge>
+          : state === 'closed' ? <Badge tone="canceled">{STATUS_TEXT[project.status]}</Badge>
             : <Badge tone="neutral">Planned</Badge>}
 
       {editable && <Tooltip content="Remove from plan" disabled={rowBusy}>

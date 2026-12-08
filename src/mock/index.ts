@@ -1,5 +1,5 @@
 import { planHandlers } from './plans.ts'
-import { projectHandlers, runMockAutoArchiveCompleted } from './projects.ts'
+import { projectHandlers } from './projects.ts'
 import { reminderHandlers } from './reminders.ts'
 import { settingsHandlers } from './settings.ts'
 import { createMockStore, mockFail, resolveMockSettings } from './store.ts'
@@ -21,11 +21,8 @@ export function createMockCaller() {
   try {
     const initialState = store.getState()
     const initialSettings = resolveMockSettings(initialState)
-    if (initialSettings.completedProjectAutoArchiveDays > 0) {
-      runMockAutoArchiveCompleted(store, store.getState(), initialSettings.completedProjectAutoArchiveDays)
-    }
     if (initialSettings.trashAutoCleanDays > 0) {
-      runMockPurgeExpiredTrash(store, store.getState(), initialSettings.trashAutoCleanDays)
+      runMockPurgeExpiredTrash(store, initialState, initialSettings.trashAutoCleanDays)
     }
   } catch {
     // Startup maintenance is best-effort and must not block reading state.

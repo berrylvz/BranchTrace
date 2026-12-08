@@ -963,11 +963,6 @@ fn initialize_db(app: &tauri::App) -> (Option<PathBuf>, Result<DbHandle, ApiErro
         DbHandle::start(db_path.clone()).map_err(|error| startup_error(error, Some(&db_path)));
     if let Ok(ref db) = handle {
         let _ = db.enqueue(|conn| {
-            if let Ok(archive_days) = db::settings::get_completed_project_auto_archive_days(conn) {
-                if archive_days > 0 {
-                    let _ = db::projects::archive_expired_completed_projects(conn, archive_days);
-                }
-            }
             if let Ok(retention_days) = db::settings::get_trash_auto_clean_days(conn) {
                 if retention_days > 0 {
                     let _ = db::trash::purge_expired_trash(conn, retention_days);

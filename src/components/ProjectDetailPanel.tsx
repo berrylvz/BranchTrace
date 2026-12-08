@@ -8,12 +8,13 @@ import { useAppSettingsContext } from '../SettingsContext'
 import type { ISODate, ProjectDetailDto, ProjectDto } from '../types'
 import { formatFullDate, formatShortDate, formatTrashTimestamp, groupProgressDatesByMonth } from '../ui-format'
 import { ActivityTimeline } from './ActivityTimeline'
+import { ArchiveProjectDialog } from './ArchiveProjectDialog'
 import { ArchiveIcon, ArchiveRestoreIcon, CalendarIcon, CheckIcon, CloseIcon, ListChecksIcon, LocateIcon, PlusIcon, TrashIcon } from './icons'
 import { MoveProjectDialog } from './MoveProjectDialog'
 import { Badge, ConfirmDialog, FormDialog, LoadError, SidePanel, StatusIcon, Tooltip } from './ui'
 import type { ActionRunner } from './ui'
 
-type DetailDialog = 'terminal' | 'move' | 'trash'
+type DetailDialog = 'terminal' | 'move' | 'trash' | 'archive'
 
 export function ProjectDetailPanel({
   detail,
@@ -216,22 +217,7 @@ export function ProjectDetailPanel({
               className="secondary-button btn-sm"
               disabled={busy || !canArchive}
               title={canArchive ? 'Hide from default Projects tree while keeping Calendar history' : 'Cannot archive while active or canceled subprojects exist'}
-              onClick={() => void onAction(
-                () => api.archiveProject(detail.id, detail.version),
-                (updated) => ({
-                  message: 'Project archived',
-                  action: {
-                    label: 'Undo',
-                    undoTitle: 'Archive Project',
-                    onClick: () => void onAction(
-                      () => api.unarchiveProject(updated.id, updated.version),
-                      'Archive undone',
-                      { key: 'undo', invalidate: PROJECT_KEYS },
-                    ),
-                  },
-                }),
-                { key: `${rowPrefix}archive`, invalidate: PROJECT_KEYS },
-              )}
+              onClick={() => setDialog('archive')}
             >
               <ArchiveIcon size={13} /><span>Archive</span>
             </button> : null}
@@ -354,6 +340,7 @@ export function ProjectDetailPanel({
       onClose={() => setDialog(null)}
       onSubmit={(targetParentId) => onAction(() => api.moveProject(detail.id, targetParentId, detail.version), 'Project moved', { key: `${rowPrefix}move`, invalidate: PROJECT_KEYS })}
     />}
+    {detail && dialog === 'archive' && <ArchiveProjectDialog project={detail} onAction={onAction} onClose={() => setDialog(null)} />}
     {detail && dialog === 'trash' && <DetailTrashDialog project={detail} onAction={onAction} onClose={() => setDialog(null)} onTrashed={onClose} />}
   </>
 }

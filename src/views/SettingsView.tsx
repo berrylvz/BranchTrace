@@ -134,7 +134,7 @@ const trashCleanOptions: readonly { value: string; label: string }[] = [
 ]
 
 const completedArchiveOptions: readonly { value: string; label: string }[] = [
-  { value: '0', label: 'Never' },
+  { value: '0', label: 'Off' },
   { value: '30', label: '30 days' },
   { value: '90', label: '90 days' },
 ]
@@ -632,11 +632,11 @@ export function SettingsView({
                 />
               </SettingRow>
               <SettingRow
-                title="Completed Project Auto-Archive"
-                description="Automatically archive completed projects older than the selected age on launch while preserving Calendar history."
+                title="Completed Project Archive"
+                description="Find completed projects by age for bulk archiving. Review and confirm when you're ready."
               >
                 <SegmentedControl
-                  label="Completed project auto-archive"
+                  label="Minimum age for bulk archiving"
                   value={String(settings.completedProjectAutoArchiveDays)}
                   options={completedArchiveOptions}
                   disabled={settingsBusy}
@@ -671,7 +671,6 @@ export function SettingsView({
                 <p className="muted">
                   Completed on or before {formatFullDate(completedArchivePreviewQuery.data.cutoffDate, settings.dateFormat)} ({completedArchivePreviewQuery.data.eligibleRootCount} top-level, {completedArchivePreviewQuery.data.eligibleSubprojectCount} {completedArchivePreviewQuery.data.eligibleSubprojectCount === 1 ? 'subproject' : 'subprojects'}).
                   {completedArchivePreviewQuery.data.protectedParentCount > 0 && ` ${completedArchivePreviewQuery.data.protectedParentCount} completed ${completedArchivePreviewQuery.data.protectedParentCount === 1 ? 'parent is' : 'parents are'} kept visible due to active or recent subprojects.`}
-                  {' '}They will be archived on next launch, or you can archive them now.
                 </p>
               </div>
               <button
@@ -690,7 +689,7 @@ export function SettingsView({
               && completedArchivePreviewQuery.data.eligibleProjectCount === 0
               && completedArchivePreviewQuery.data.protectedParentCount > 0 && <div className="settings-callout">
               <div className="settings-callout-text">
-                <strong>No projects ready to auto-archive right now</strong>
+                <strong>No projects ready for bulk archiving</strong>
                 <p className="muted">
                   {completedArchivePreviewQuery.data.protectedParentCount} completed {completedArchivePreviewQuery.data.protectedParentCount === 1 ? 'parent older' : 'parents older'} than {settings.completedProjectAutoArchiveDays} days {completedArchivePreviewQuery.data.protectedParentCount === 1 ? 'is' : 'are'} kept visible because they still contain active, canceled, recent, or pinned subprojects.
                 </p>

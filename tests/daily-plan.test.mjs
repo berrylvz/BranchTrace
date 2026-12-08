@@ -24,17 +24,20 @@ const makePlanItem = (overrides = {}) => ({
 test('derivePlanItemState classifies achieved, pending, missed, and closed states accurately', () => {
   const today = '2026-11-30'
 
-  // Progressed on date always wins (even if project was later completed or date is in the past).
+  // Progress on the plan date counts regardless of the project's current status.
   assert.equal(derivePlanItemState(makePlanItem({ progressedOnDate: true }), today, today), 'achieved')
-  assert.equal(derivePlanItemState(makePlanItem({ progressedOnDate: true, project: { status: 'completed' } }), '2026-11-29', today), 'achieved')
+  assert.equal(derivePlanItemState(makePlanItem({ progressedOnDate: true, project: { status: 'canceled' } }), '2026-11-29', today), 'achieved')
+
+  // Completion counts even when the plan date has no progress record.
+  assert.equal(derivePlanItemState(makePlanItem({ project: { status: 'completed' } }), today, today), 'achieved')
+  assert.equal(derivePlanItemState(makePlanItem({ project: { status: 'completed' } }), '2026-11-29', today), 'achieved')
 
   // Active without progress: pending on today/future, missed in the past.
   assert.equal(derivePlanItemState(makePlanItem(), today, today), 'pending')
   assert.equal(derivePlanItemState(makePlanItem(), '2026-12-01', today), 'pending')
   assert.equal(derivePlanItemState(makePlanItem(), '2026-11-29', today), 'missed')
 
-  // Terminal without progress: closed regardless of date.
-  assert.equal(derivePlanItemState(makePlanItem({ project: { status: 'completed' } }), today, today), 'closed')
+  // Canceled without progress: closed.
   assert.equal(derivePlanItemState(makePlanItem({ project: { status: 'canceled' } }), '2026-11-29', today), 'closed')
 })
 
@@ -57,17 +60,18 @@ test('summarizePlan computes counts and completion percentage', () => {
       makePlanItem({ progressedOnDate: true }),
       makePlanItem({ project: { projectId: 'p2', status: 'active' }, progressedOnDate: false }),
       makePlanItem({ project: { projectId: 'p3', status: 'canceled' }, progressedOnDate: false }),
+      makePlanItem({ project: { projectId: 'p4', status: 'completed' } }),
     ],
-    unplannedProgressed: [{ projectId: 'p4', title: 'Side work', parentPath: [], shortId: null, status: 'active' }],
+    unplannedProgressed: [{ projectId: 'p5', title: 'Side work', parentPath: [], shortId: null, status: 'active' }],
   })
   assert.deepEqual(pastSummary, {
-    planned: 3,
-    achieved: 1,
+    planned: 4,
+    achieved: 2,
     pending: 0,
     missed: 1,
     closed: 1,
     unplanned: 1,
-    rate: 33,
+    rate: 50,
   })
 })
 

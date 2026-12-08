@@ -189,7 +189,7 @@ function computeMockAutoArchivePlan(state: MockState, retentionDays: number, tod
   }
 }
 
-export function runMockAutoArchiveCompleted(
+function runMockAutoArchiveCompleted(
   store: MockStore,
   state: MockState,
   retentionDays: number,

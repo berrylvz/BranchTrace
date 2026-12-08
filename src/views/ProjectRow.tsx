@@ -3,6 +3,7 @@ import type { FormEvent, KeyboardEvent } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { api } from '../api'
 import { ActivityTimeline } from '../components/ActivityTimeline'
+import { ArchiveProjectDialog } from '../components/ArchiveProjectDialog'
 import {
   ArchiveIcon,
   ArchiveRestoreIcon,
@@ -34,7 +35,7 @@ export interface DragProjectState {
   parentId: string | null
 }
 
-type ProjectDialog = 'terminal' | 'move' | 'trash' | 'plan-date'
+type ProjectDialog = 'terminal' | 'move' | 'trash' | 'plan-date' | 'archive'
 
 export function InlineChildRow({
   parent,
@@ -436,22 +437,7 @@ export const ProjectRow = memo(function ProjectRow({
             ? [{
               label: 'Archive Project',
               separator: true,
-              onSelect: () => void onAction(
-                () => api.archiveProject(project.id, project.version),
-                (updated) => ({
-                  message: 'Project archived',
-                  action: {
-                    label: 'Undo',
-                    undoTitle: 'Archive Project',
-                    onClick: () => void onAction(
-                      () => api.unarchiveProject(updated.id, updated.version),
-                      'Archive undone',
-                      { key: 'undo', invalidate: PROJECT_KEYS },
-                    ),
-                  },
-                }),
-                { key: `${rowPrefix}archive`, invalidate: PROJECT_KEYS },
-              ),
+              onSelect: () => setDialog('archive'),
             }]
             : []),
         {
@@ -697,6 +683,7 @@ export const ProjectRow = memo(function ProjectRow({
     />}
     {dialog === 'terminal' && <FormDialog title="Edit End Date" label={project.status === 'completed' ? 'Completed Date' : 'Canceled Date'} kind="date" initialValue={terminalDate} max={today} onClose={closeDialog} onSubmit={(value) => onAction(() => api.updateProjectTerminalDate(project.id, value, project.version), 'End date updated', { key: `${rowPrefix}terminal`, invalidate: PROJECT_KEYS })} />}
     {dialog === 'move' && <MoveProjectDialog project={project} projects={projects} onClose={closeDialog} onSubmit={(targetParentId) => onAction(() => api.moveProject(project.id, targetParentId, project.version), 'Project moved', { key: `${rowPrefix}move`, invalidate: PROJECT_KEYS })} />}
+    {dialog === 'archive' && <ArchiveProjectDialog project={project} onAction={onAction} onClose={closeDialog} />}
     {dialog === 'trash' && <ProjectTrashDialog project={project} onAction={onAction} onClose={closeDialog} />}
   </div>
 })

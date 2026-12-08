@@ -10,8 +10,8 @@
 
 ## 核心功能
 
-- **Projects（项目树）**：支持无限层级树形项目管理、父子状态独立、多维筛选（`All / Active / Completed / Canceled / Planned Today / Logged Today / Not Logged Today / Inactive / Archived`）、近 7/14/21 天活跃格带与多月推进日历；支持已完成（子）项目自动/手动归档（保留全部日历历史，采用严格子树安全保护与取消归档豁免）。
-- **Today（每日计划）**：可为今日及未来日期挑选活跃项目形成每日聚焦计划，达成状态自动由当日推进记录推导（一键记录/撤销推进，支持拖拽排序）；同屏呈现计划外推进、当日提醒与全局逾期提醒；支持历史日期只读复盘与昨日未完成计划一键顺延（`Carry Over to Today`）。
+- **Projects（项目树）**：支持无限层级树形项目管理、父子状态独立、多维筛选（`All / Active / Completed / Canceled / Planned Today / Logged Today / Not Logged Today / Inactive / Archived`）、近 7/14/21 天活跃格带与多月推进日历；已完成（子）项目可单独或批量归档，每次操作均需确认，并保留全部日历历史。
+- **Today（每日计划）**：可为今日及未来日期挑选活跃项目形成每日聚焦计划，当日有推进记录或已完成的项目均计入 **Logged**（一键记录/撤销推进，支持拖拽排序）；同屏呈现计划外推进、当日提醒与全局逾期提醒；支持历史日期只读复盘与昨日未完成计划一键顺延（`Carry Over to Today`）。
 - **Calendar（月历与周期统计）**：统一 `Month` 月历与 `Summary` 自定义时间段统计（最长 30 天）：
   - `Month` 支持 `Both / Planned / Actual` 视图模式、跨月 `Overdue Reminders` 横幅、每日项目推进/完成与提醒预览、侧栏日期详情管理及 `Shift + 点击` 框选统计区间；
   - `Summary` 提供自定义起止日期与 `This Week / Last 7d / Last 14d / Last 30d` 预设、周期指标卡、每日活动柱状图以及 `By Project` / `By Day` 双视角分解。
@@ -197,3 +197,16 @@ RUSTUP_HOME="$PWD/.rustup" CARGO_HOME="$PWD/.cargo" \
 PATH="$PWD/.cargo/bin:$PATH" \
 pnpm tauri dev --no-watch --config '{"build":{"beforeDevCommand":"pnpm preview --host 127.0.0.1 --port 1420"}}'
 ```
+
+### Linux 文件监听器达到上限
+
+如果 Tauri CLI 启动时因 `Too many open files` 崩溃，且 `--no-watch` 也出现同样的错误，可直接用 Cargo 运行桌面端。此模式加载打包进应用的前端，修改前端后需重新执行 `pnpm build`。
+
+```bash
+pnpm build
+RUSTUP_HOME="$PWD/.rustup" CARGO_HOME="$PWD/.cargo" \
+PATH="$PWD/.cargo/bin:$PATH" \
+cargo run --manifest-path src-tauri/Cargo.toml --bin branchtrace --features tauri/custom-protocol
+```
+
+使用系统 Rust 工具链时可省略上面的环境变量。要使用独立测试库，在 `cargo run` 前设置 `BRANCHTRACE_DB_PATH`。

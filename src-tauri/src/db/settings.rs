@@ -347,24 +347,6 @@ pub(crate) fn get_trash_auto_clean_days(connection: &Connection) -> Result<i64, 
         .unwrap_or(0))
 }
 
-pub(crate) fn get_completed_project_auto_archive_days(
-    connection: &Connection,
-) -> Result<i64, ApiError> {
-    let raw: Option<String> = connection
-        .query_row(
-            "SELECT value FROM app_settings WHERE key=?1",
-            params![KEY_COMPLETED_PROJECT_AUTO_ARCHIVE_DAYS],
-            |row| row.get(0),
-        )
-        .optional()
-        .map_err(db_error)?;
-    Ok(raw
-        .as_deref()
-        .and_then(|v| v.parse::<i64>().ok())
-        .and_then(|v| validate_completed_project_auto_archive_days(v).ok())
-        .unwrap_or(AppSettings::default().completed_project_auto_archive_days))
-}
-
 pub(crate) fn set_theme_mode(
     connection: &mut Connection,
     mode: &str,

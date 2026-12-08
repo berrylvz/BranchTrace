@@ -424,7 +424,7 @@ test('daily plan mock commands enforce date/status guards, reorder, carry-over, 
   assert.equal((await api.getProjectTree()).find((p) => p.id === p1.id).plannedToday, false)
 })
 
-test('mock auto-archive enforces strict subtree safety, unarchive exemption, sibling reorder, and preserves calendar history', async () => {
+test('mock archiving protects subtrees, exempts unarchived projects, and preserves calendar history', async () => {
   const { api } = await createMockApi()
   const { today } = await api.getClockContext()
   const oldDate = shiftDate(today, -40)
@@ -476,7 +476,7 @@ test('mock auto-archive enforces strict subtree safety, unarchive exemption, sib
   const reordered = await api.reorderProjectSiblings(activeParent.id, [activeSiblingB.id, activeSiblingA.id])
   assert.deepEqual(reordered.map((p) => p.id), [activeSiblingB.id, activeSiblingA.id])
 
-  // Unarchiving marks project exempt so auto-archive does not immediately re-archive it.
+  // Unarchiving exempts the project from subsequent bulk archive operations.
   const unarchived = await api.unarchiveProject(oldChild.id, oldChildAfter.version)
   assert.equal(unarchived.archivedAt, null)
   const previewAfterUnarchive = await api.previewAutoArchiveCompleted(30)
@@ -513,7 +513,7 @@ test('mock timezone setting updates clock context and today across views', async
   assert.equal(plan.date, west.today)
 })
 
-test('mock startup automatically archives completed projects older than 30 days under default settings', async () => {
+test('mock startup leaves eligible completed projects visible until an explicit archive command', async () => {
   const { api: clockApi } = await createMockApi()
   const { today } = await clockApi.getClockContext()
   const oldDate = shiftDate(today, -45)
@@ -541,7 +541,11 @@ test('mock startup automatically archives completed projects older than 30 days 
 
   const tree = await api.getProjectTree()
   assert.equal(tree.length, 1)
-  assert.ok(tree[0].archivedAt)
+  assert.equal(tree[0].archivedAt, null)
+  assert.equal((await api.previewAutoArchiveCompleted(30)).eligibleProjectCount, 1)
+
+  assert.equal((await api.archiveExpiredCompletedProjects(30)).archivedProjectCount, 1)
+  assert.ok((await api.getProjectDetail('old-done')).archivedAt)
 })
 
 test('mock month calendar and daily range include future planned projects in sort order and exclude trashed ones', async () => {

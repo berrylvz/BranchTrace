@@ -28,12 +28,16 @@ export interface PlanPickerOption {
   isAncestorContext: boolean
 }
 
+export function isPlanItemLogged(item: Pick<DailyPlanItemDto, 'progressedOnDate' | 'project'>): boolean {
+  return item.progressedOnDate || item.project.status === 'completed'
+}
+
 export function derivePlanItemState(
   item: Pick<DailyPlanItemDto, 'progressedOnDate' | 'project'>,
   date: ISODate,
   today: ISODate,
 ): PlanItemState {
-  if (item.progressedOnDate) return 'achieved'
+  if (isPlanItemLogged(item)) return 'achieved'
   if (item.project.status !== 'active') return 'closed'
   if (date < today) return 'missed'
   return 'pending'
