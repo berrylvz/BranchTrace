@@ -4,6 +4,14 @@
 
 ---
 
+## v1.3.2（计划日期移除、确认式项目归档与 Today 已完成计入 Logged）
+
+- **日详情与项目详情支持移除计划日期** Calendar 日详情面板中今日及未来日期的计划项目新增快速移除按钮；项目详情侧栏新增 **Planned Dates** 区块（`ProjectDetailDto` 新增 `upcomingPlanDates`），展示今日及未来全部计划日期并支持逐日移除与 Undo/Redo。
+- **项目归档改为显式确认触发** 取消应用启动与跨午夜时的静默自动归档（桌面端与浏览器离线 Mock 同步调整）；单项目手动归档（`ProjectRow` 与项目详情侧栏）新增 `ArchiveProjectDialog` 确认弹窗（保留 Undo）；设置页 **Completed Project Archive**（`Off / 30 days / 90 days`）改为按需预览与确认批量归档。
+- **Today 已完成项目计入 Logged 与体验细节** `Today` 每日计划中已完成项目即使当日无推进记录也会归入 **Logged** 分组并计入达成统计与侧边栏计数；为项目详情侧栏添加 `key={selectedProjectId}` 避免切换项目时残留内部弹窗状态，并在 `readme.md` 补充 Linux 文件监听器上限排查与 Cargo 启动说明。
+
+---
+
 ## v1.3.1（右键菜单修复、项目指定日期规划与日历计划展示）
 
 - **修复项目与提醒行右键菜单不显示** 修复 `ActionMenu` 定位时机导致的右键菜单保持隐藏问题（覆盖 Projects 视图中的项目/子项目行及 Calendar 提醒行）；右键菜单打开期间自动高亮目标行，并通过 `Esc` / `Tab` / 选择操作关闭后将焦点还原回目标行。
