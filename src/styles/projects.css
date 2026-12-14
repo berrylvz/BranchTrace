@@ -499,6 +499,34 @@
   white-space: nowrap;
 }
 
+.project-completion-badge {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--color-border);
+  background: var(--color-surface-subtle);
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-xs);
+  font-weight: 600;
+  line-height: 1.45;
+  white-space: nowrap;
+  cursor: default;
+  transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast);
+}
+
+.project-row:hover .project-completion-badge:not(.is-complete),
+.project-row:focus-within .project-completion-badge:not(.is-complete) {
+  background: var(--color-surface);
+}
+
+.project-completion-badge.is-complete {
+  border-color: var(--color-completed-border);
+  background: var(--color-completed-soft);
+  color: var(--color-completed);
+}
+
 .depth-label {
   flex: 0 0 auto;
   padding: 1px 6px;

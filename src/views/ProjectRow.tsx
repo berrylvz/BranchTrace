@@ -22,7 +22,7 @@ import { STATUS_TEXT } from '../constants'
 import type { DropPosition } from '../constants'
 import { canArchiveProject, getProjectInactiveDays } from '../project-filters'
 import { MAX_TREE_INDENT, TREE_INDENT, TREE_TOGGLE_WIDTH } from '../project-tree'
-import type { ProjectTreeRow } from '../project-tree'
+import type { ProjectCompletionProgress, ProjectTreeRow } from '../project-tree'
 import { EXPAND_KEYS, PLAN_KEYS, PROJECT_KEYS, TRASH_KEYS } from '../query-keys'
 import { useAppSettingsContext } from '../SettingsContext'
 import type { ActivityTimelineDays, ISODate, ProjectDto } from '../types'
@@ -129,6 +129,7 @@ export function InlineChildRow({
 export const ProjectRow = memo(function ProjectRow({
   row,
   shortId,
+  completionProgress,
   visuallyExpanded,
   showDownGuide,
   projects,
@@ -159,6 +160,7 @@ export const ProjectRow = memo(function ProjectRow({
 }: {
   row: ProjectTreeRow
   shortId: string | null
+  completionProgress: ProjectCompletionProgress | null
   visuallyExpanded: boolean
   showDownGuide: boolean
   projects: ProjectDto[]
@@ -566,6 +568,14 @@ export const ProjectRow = memo(function ProjectRow({
             onDoubleClick={startRename}
           >{project.title}</button>
           {shortId && <span className="project-short-id tabular-nums" title={`Disambiguator for duplicate project name (ID ${project.id})`}>{shortId}</span>}
+          {completionProgress && <Tooltip content={`${completionProgress.completed} of ${completionProgress.total} ${completionProgress.total === 1 ? 'subproject' : 'subprojects'} completed`}>
+            <span
+              className={`project-completion-badge tabular-nums ${completionProgress.percent === 100 ? 'is-complete' : ''}`}
+              aria-label={`${completionProgress.percent}% complete, ${completionProgress.completed} of ${completionProgress.total} ${completionProgress.total === 1 ? 'subproject' : 'subprojects'} completed`}
+            >
+              {completionProgress.percent}%
+            </span>
+          </Tooltip>}
           {inactiveLabel && <Badge tone="neutral">{inactiveLabel}</Badge>}
         </>}
       </div>

@@ -17,7 +17,7 @@ import {
   filterProjectTree,
 } from '../project-filters'
 import type { ProjectFilter } from '../project-filters'
-import { buildProjectDisplayItems, computeReorderedIds, createProjectTree, MAX_TREE_INDENT, TREE_INDENT } from '../project-tree'
+import { buildProjectDisplayItems, computeReorderedIds, computeRootProjectCompletion, createProjectTree, MAX_TREE_INDENT, TREE_INDENT } from '../project-tree'
 import type { ProjectTreeRow } from '../project-tree'
 import { EXPAND_KEYS, PROJECT_KEYS } from '../query-keys'
 import { useAppSettingsContext } from '../SettingsContext'
@@ -222,6 +222,11 @@ export function ProjectView({
       filter === 'archived' ? projects : projects.filter((item) => !item.archivedAt),
     ),
     [projects, filter],
+  )
+
+  const rootCompletionById = useMemo(
+    () => computeRootProjectCompletion(projects),
+    [projects],
   )
 
   const tempExpandedIds = useMemo(() => {
@@ -570,6 +575,7 @@ export function ProjectView({
             key={item.row.project.id}
             row={item.row}
             shortId={shortIdsByProject.get(item.row.project.id) ?? null}
+            completionProgress={item.row.depth === 0 ? rootCompletionById.get(item.row.project.id) ?? null : null}
             visuallyExpanded={item.visuallyExpanded}
             showDownGuide={item.showDownGuide}
             projects={projects}

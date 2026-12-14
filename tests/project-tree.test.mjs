@@ -1,8 +1,23 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { buildProjectDisplayItems, computeGroupedReorderedIds, computeReorderedIds, createProjectTree, MAX_TREE_INDENT } from '../src/project-tree.ts'
+import {
+  buildProjectDisplayItems,
+  computeGroupedReorderedIds,
+  computeReorderedIds,
+  computeRootProjectCompletion,
+  createProjectTree,
+  MAX_TREE_INDENT,
+} from '../src/project-tree.ts'
 
-const project = (id, parentId = null, sortOrder = 1024, isExpanded = true) => ({ id, title: id, parentId, sortOrder, isExpanded })
+const project = (id, parentId = null, sortOrder = 1024, isExpanded = true, status = 'active', archivedAt = null) => ({
+  id,
+  title: id,
+  parentId,
+  sortOrder,
+  isExpanded,
+  status,
+  archivedAt,
+})
 
 test('reordering a group preserves the saved positions of items in other groups', () => {
   const ids = ['logged-a', 'unlogged-a', 'logged-b', 'unlogged-b']
@@ -104,4 +119,77 @@ test('computeReorderedIds places dragged item accurately before or after target 
   assert.equal(computeReorderedIds(['a', 'b', 'c'], 'b', 'a', 'after'), null)
   assert.equal(computeReorderedIds(['a', 'b', 'c'], 'a', 'a', 'before'), null)
   assert.equal(computeReorderedIds(['a', 'b'], 'missing', 'b', 'after'), null)
+})
+
+test('computeRootProjectCompletion counts non-canceled descendants, prunes canceled subtrees, and only emits roots with countable children', () => {
+  const projects = [
+    // Root 1: nested active/completed + canceled branch with active/completed children + collapsed & archived children
+    project('r1', null, 1024, true, 'active'),
+    project('r1-a', 'r1', 1024, false, 'active'),
+    project('r1-a1', 'r1-a', 1024, true, 'completed', '2026-11-30T00:00:00Z'),
+    project('r1-a2', 'r1-a', 2048, true, 'active'),
+    project('r1-b', 'r1', 2048, true, 'completed'),
+    project('r1-c', 'r1', 3072, true, 'canceled'),
+    project('r1-c1', 'r1-c', 1024, true, 'active'),
+    project('r1-c2', 'r1-c', 2048, true, 'completed'),
+
+    // Root 2: completed root with 1 completed child and 1 canceled child -> 100%
+    project('r2', null, 2048, false, 'completed'),
+    project('r2-a', 'r2', 1024, true, 'completed'),
+    project('r2-b', 'r2', 2048, true, 'canceled'),
+
+    // Root 3: leaf root with no children -> omitted
+    project('r3', null, 3072, true, 'active'),
+
+    // Root 4: root whose children are all canceled -> omitted
+    project('r4', null, 4096, true, 'active'),
+    project('r4-a', 'r4', 1024, true, 'canceled'),
+    project('r4-a1', 'r4-a', 1024, true, 'completed'),
+
+    // Root 5: canceled root with children -> omitted
+    project('r5', null, 5120, true, 'canceled'),
+    project('r5-a', 'r5', 1024, true, 'completed'),
+  ]
+
+  const map = computeRootProjectCompletion(projects)
+
+  // r1 countable descendants: r1-a (active), r1-a1 (completed, archived), r1-a2 (active), r1-b (completed) => 2 / 4 = 50%
+  assert.deepEqual(map.get('r1'), { completed: 2, total: 4, percent: 50 })
+  assert.deepEqual(map.get('r2'), { completed: 1, total: 1, percent: 100 })
+  assert.equal(map.has('r3'), false)
+  assert.equal(map.has('r4'), false)
+  assert.equal(map.has('r5'), false)
+  // Non-root projects never appear in the map
+  assert.equal(map.has('r1-a'), false)
+  assert.equal(map.has('r1-b'), false)
+})
+
+test('computeRootProjectCompletion clamps incomplete ratios below 100% and handles deep trees and cycles safely', () => {
+  const many = [project('root', null, 1024, true, 'active')]
+  for (let i = 0; i < 199; i += 1) {
+    many.push(project(`done-${i}`, 'root', i + 1, true, 'completed'))
+  }
+  many.push(project('still-active', 'root', 200, true, 'active'))
+
+  const nearComplete = computeRootProjectCompletion(many)
+  assert.deepEqual(nearComplete.get('root'), { completed: 199, total: 200, percent: 99 })
+
+  // Deep tree (10,000 levels) without stack overflow
+  const deep = [project('deep-root', null, 1024, true, 'active')]
+  for (let depth = 1; depth <= 10000; depth += 1) {
+    const parentId = depth === 1 ? 'deep-root' : `d-${depth - 1}`
+    deep.push(project(`d-${depth}`, parentId, 1024, true, depth % 2 === 0 ? 'completed' : 'active'))
+  }
+  const deepMap = computeRootProjectCompletion(deep)
+  assert.deepEqual(deepMap.get('deep-root'), { completed: 5000, total: 10000, percent: 50 })
+
+  // Cyclic malformed input terminates safely
+  const cyclic = [
+    project('c-root', null, 1024, true, 'active'),
+    project('c-1', 'c-root', 1024, true, 'completed'),
+    project('c-root', 'c-1', 1024, true, 'active'),
+    project('orphan-cycle', 'orphan-cycle', 1024, true, 'active'),
+  ]
+  const cyclicMap = computeRootProjectCompletion(cyclic)
+  assert.deepEqual(cyclicMap.get('c-root'), { completed: 1, total: 1, percent: 100 })
 })

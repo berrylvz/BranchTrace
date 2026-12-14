@@ -12,6 +12,12 @@ export interface ProjectTreeRow {
   continuationDepths: number[]
 }
 
+export interface ProjectCompletionProgress {
+  completed: number
+  total: number
+  percent: number
+}
+
 export type ProjectDisplayItem =
   | { kind: 'project'; row: ProjectTreeRow; visuallyExpanded: boolean; showDownGuide: boolean }
   | { kind: 'child-input'; parent: ProjectDto; depth: number; continuationDepths: number[] }
@@ -144,4 +150,65 @@ export function computeGroupedReorderedIds(
 
   let index = 0
   return ids.map((id) => group.has(id) ? reordered[index++] : id)
+}
+
+export function computeRootProjectCompletion(
+  projects: readonly Pick<ProjectDto, 'id' | 'parentId' | 'status'>[],
+): Map<string, ProjectCompletionProgress> {
+  const childrenByParent = new Map<string, Pick<ProjectDto, 'id' | 'parentId' | 'status'>[]>()
+  const roots: Pick<ProjectDto, 'id' | 'parentId' | 'status'>[] = []
+  const seenRoots = new Set<string>()
+
+  for (const project of projects) {
+    if (project.parentId === null) {
+      if (!seenRoots.has(project.id)) {
+        seenRoots.add(project.id)
+        roots.push(project)
+      }
+    } else {
+      const children = childrenByParent.get(project.parentId)
+      if (children) children.push(project)
+      else childrenByParent.set(project.parentId, [project])
+    }
+  }
+
+  const result = new Map<string, ProjectCompletionProgress>()
+
+  for (const root of roots) {
+    if (root.status === 'canceled') continue
+
+    const visited = new Set<string>([root.id])
+    const stack = [...(childrenByParent.get(root.id) ?? [])]
+    let completed = 0
+    let total = 0
+
+    while (stack.length > 0) {
+      const node = stack.pop()!
+      if (visited.has(node.id)) continue
+      visited.add(node.id)
+
+      // Prune canceled subprojects and their entire subtrees.
+      if (node.status === 'canceled') continue
+
+      total += 1
+      if (node.status === 'completed') completed += 1
+
+      const children = childrenByParent.get(node.id)
+      if (children) {
+        for (const child of children) {
+          if (!visited.has(child.id)) stack.push(child)
+        }
+      }
+    }
+
+    if (total === 0) continue
+
+    const percent = completed === total
+      ? 100
+      : Math.min(99, Math.round((completed / total) * 100))
+
+    result.set(root.id, { completed, total, percent })
+  }
+
+  return result
 }
